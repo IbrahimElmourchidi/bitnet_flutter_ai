@@ -25,10 +25,12 @@ extension type _OkResult._(JSObject _) implements JSObject {
   external String? get error;
 }
 
-/// `{rc, error}` from bn_prompt.
+/// `{rc, error, promptTokens, reused}` from bn_prompt.
 extension type _PromptResult._(JSObject _) implements JSObject {
   external int get rc;
   external String? get error;
+  external int? get promptTokens;
+  external int? get reused;
 }
 
 /// `{done, bytes, logprob, error}` from bn_next_token.
@@ -51,7 +53,8 @@ external JSPromise<_OkResult> _jsSetSampling(
     JSString grammar);
 
 @JS('BitNetWasm.bn_prompt')
-external JSPromise<_PromptResult> _jsPrompt(JSAny ctx, JSString prompt, JSNumber addBos);
+external JSPromise<_PromptResult> _jsPrompt(
+    JSAny ctx, JSString prompt, JSNumber addBos, JSNumber slot);
 
 @JS('BitNetWasm.bn_next_token')
 external JSPromise<_NextResult> _jsNextToken(JSAny ctx);
@@ -243,7 +246,9 @@ class WebEngine implements BitNetEngine {
       _sampler = o;
     }
 
-    final p = await _jsPrompt(ctx, prompt.toJS, (o.addBos ? 1 : 0).toJS).toDart;
+    final p = await _jsPrompt(
+            ctx, prompt.toJS, (o.addBos ? 1 : 0).toJS, o.cacheSlot.toJS)
+        .toDart;
     if (p.rc != 0) {
       final err = p.error;
       if (err != null && err.startsWith('prompt_too_long:')) {
@@ -258,11 +263,17 @@ class WebEngine implements BitNetEngine {
       ...chatTemplateFor(model.chatTemplate).stopMarkers,
       ...o.stop,
     ]);
+    final tokens = p.promptTokens;
+    final reused = p.reused;
+    PromptStats? unsent = tokens == null || reused == null
+        ? null
+        : PromptStats(tokens: tokens, reused: reused);
     var pendingLp = <double>[];
     void emit(String text) {
       if (text.isEmpty || run.cancelled) return;
-      out.add(TokenEvent(text, pendingLp));
+      out.add(TokenEvent(text, pendingLp, unsent));
       pendingLp = <double>[];
+      unsent = null;
     }
 
     var count = 0;

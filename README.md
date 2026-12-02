@@ -11,7 +11,7 @@ Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.
 | Platform | Status |
 |---|---|
 | Android (arm64-v8a / x86\_64) | Working — prebuilt `.so` shipped in `jniLibs/`; verified on the emulator |
-| iOS (arm64 device + simulator) | Prebuilt `.xcframework` shipped in `ios/Frameworks/` (0.3.0 needs the ABI v2 rebuild — see [iOS](#ios)) |
+| iOS (arm64 device + simulator) | Prebuilt `.xcframework` shipped in `ios/Frameworks/` (needs the ABI v3 rebuild on a Mac — see [iOS](#ios)) |
 | Linux (x86\_64) | Working — verified end-to-end |
 | Web (desktop Chrome / Firefox) | Working — build with `tool/build_web.sh` (single-threaded, ~1–2 tok/s; desktop only; bitnet.cpp backend only) |
 | macOS (arm64 / x86\_64) | Planned — native build required |
@@ -100,6 +100,36 @@ await for (final text in session.chat('Explain ternary quantization')) {
 }
 
 await engine.dispose(); // frees the model and the inference isolate
+```
+
+### Long conversations
+
+Every chat turn sends the whole conversation, and the engine reuses the part
+it has already processed (its KV cache): a turn only processes the new
+message, so it stays fast as the conversation grows. To keep it that way:
+
+- When the history passes `maxHistoryTurns` (default 12), the oldest turns are
+  dropped **in one block**, down to `trimHistoryTo` (default: half). Dropping
+  changes the start of the prompt, so the next turn processes the whole
+  history again — once per block, not on every turn.
+- Each session has its own cache slots, so several sessions on one engine
+  (an extractor and a chat, say), and a session's own `summarize` / `extract`
+  calls, don't make the chat start over.
+- `summarizeDroppedTurns: true` keeps the facts the user stated in dropped
+  turns (a name, an income, a goal) in `session.memory`, and adds them to
+  every later prompt. It costs one extra generation per dropped block.
+
+```dart
+final session = BitNetSession(
+  engine: engine,
+  systemPrompt: 'You are a friendly finance assistant.',
+  maxHistoryTurns: 12,
+  summarizeDroppedTurns: true,
+);
+await session.chat('My name is Sara and I earn 4,200 a month.').join();
+// ... many turns later, after the first turns were dropped:
+await session.chat('What is my income?').join(); // "Your monthly income is $4,200."
+print(session.lastPromptStats); // PromptStats(241 tokens, 227 reused)
 ```
 
 ### Structured extraction (e.g. expense parsing)
@@ -200,17 +230,23 @@ See the `example/` app for a tabbed demo of every public API.
 `GenerationOptions()` — light sampling (temperature 0.7, top-k 40, top-p 0.95,
 repetition penalty 1.3) for chat. `GenerationOptions.precise()` — greedy, no
 penalty, for structured or reproducible output. Both accept `maxNewTokens`, a
-GBNF `grammar` (root rule `root`) and extra `stop` strings.
+GBNF `grammar` (root rule `root`), extra `stop` strings and a `cacheSlot`: the
+engine keeps a separate KV cache per slot (up to 8), so calls that alternate
+between unrelated prompts don't evict each other. `BitNetSession` picks its
+own slots. The first `TokenEvent` of a generation carries `PromptStats`
+(prompt size and how many tokens were reused).
 
 ### `BitNetSession`
 
 | Member | Description |
 |---|---|
-| `chat(message)` | Streams a reply; history is kept and trimmed by token budget. |
+| `chat(message)` | Streams a reply; history is kept and trimmed in blocks (`maxHistoryTurns`, `trimHistoryTo`) and by token budget. |
 | `extract(text, shape:, instructions:, examples:, today:)` | Grammar-constrained JSON + `ExtractResult.confidence` / `fieldConfidence`. |
 | `summarize(text, style:)` / `assist(question, context:)` | Stateless one-shots. |
 | `stop()` | Cancels the running generation. |
 | `history`, `clearHistory()`, `setSystemPrompt()` | Conversation state. |
+| `memory` | Facts from dropped turns (with `summarizeDroppedTurns: true`). |
+| `lastPromptStats` | How much of the last chat prompt came from the KV cache. |
 
 ### Model catalog
 
@@ -270,7 +306,7 @@ All exceptions extend `BitNetException implements Exception`.
 |---|---|
 | `BitNetUnsupportedDeviceException` | Physical RAM below the model's minimum |
 | `BitNetUnsupportedPlatformException` | Platform / backend not supported (e.g. Bonsai on web) |
-| `BitNetLibraryLoadException` | Native library missing, or a stale build predating ABI v2 |
+| `BitNetLibraryLoadException` | Native library missing, or built for another bn ABI version (this release needs v3) |
 | `BitNetInitException` | Model could not be loaded |
 | `BitNetInferenceException` | Prefill / decode / sampler (e.g. invalid grammar) error |
 | `BitNetPromptTooLongException` | Prompt does not fit in the context window |
@@ -377,8 +413,8 @@ podspec. `bitnet_bridge.xcframework`
 is a static archive merged with llama/ggml, resolved at runtime through
 `DynamicLibrary.process()`; `prism_bridge.xcframework` is a self-contained
 dynamic framework, resolved through `DynamicLibrary.open(path)`. Rebuild them
-whenever the C ABI changes — **0.3.0 (ABI v2) needs a rebuild**; until then the
-engine refuses the old frameworks with a `BitNetLibraryLoadException`. Requires
+whenever the C ABI changes — **this version (ABI v3) needs a rebuild**; until
+then the engine refuses the old frameworks with a `BitNetLibraryLoadException`. Requires
 macOS with Xcode + cmake + ninja + libtool/lipo:
 
 ```bash
@@ -422,8 +458,8 @@ ANDROID_NDK=$HOME/Android/Sdk/ndk/<ver> ./tool/build_android_prism.sh   # arm64-
 ```
 
 Every script — bitnet and prism — must be re-run after changing the C ABI
-(0.3.0 introduced ABI v2; the Dart side refuses older libraries with a clear
-error).
+(currently v3; the Dart side refuses libraries of another version with a
+clear error).
 
 All three scripts drive `native/prism/CMakeLists.txt`, which links the fork
 static and version-scripts the output down to just the `bn_*` C ABI. The
@@ -441,9 +477,10 @@ BitNetSession              — chat / extract / summarize / assist (prompt templ
  └── BitNetEngine (interface; generations are queued, never interleaved)
       ├── NativeEngine     — Android / iOS / desktop
       │    ├── Isolate      background worker (UI never blocks)
-      │    └── NativeLibrary  dart:ffi → bn_* C ABI v2 (ffigen bindings)
+      │    └── NativeLibrary  dart:ffi → bn_* C ABI v3 (ffigen bindings)
       │         ├── bitnet_bridge.cc ─┐  shared core: native/bn_core.inc
-      │         └── prism_bridge.cc  ─┘  (sampling, grammar, KV reuse, abort)
+      │         └── prism_bridge.cc  ─┘  (sampling, grammar, KV reuse per
+      │                                    cache slot, abort)
       └── WebEngine        — Web: dart:js_interop → Web Worker → WASM
 
 ModelCache                 — resumable download, SHA-256, backup-excluded storage
@@ -456,7 +493,8 @@ DeviceInspector            — RAM / thermal / power via JNIgen (Android) and
 1. `engine.load()` — RAM gate → download / verify → spawn isolate → `bn_init`
    → `bn_abi_version` check.
 2. `generateTokens(prompt, options)` — `bn_set_sampling` (only when options
-   change) → `bn_prompt` (re-uses the longest cached KV prefix) →
+   change) → `bn_prompt_slot` (re-uses the longest prefix of the slot's KV
+   cache, matched by token and then by text) →
    `bn_next_token_ex` loop (token bytes + log-probability) → UTF-8 reassembly
    → stop-marker detection → stream.
 3. `cancelGeneration()` sets a shared native flag that the C layer polls during

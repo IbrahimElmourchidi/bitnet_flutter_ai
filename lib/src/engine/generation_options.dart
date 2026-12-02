@@ -50,6 +50,21 @@ final class GenerationOptions {
   /// prompts built by the chat templates.
   final bool addBos;
 
+  /// The KV cache slot this generation's prompt is cached in (native and
+  /// web engines). Any number `>= 0`.
+  ///
+  /// The engine reuses the part of a prompt it has already processed in the
+  /// same slot, so a prompt that extends the previous one in its slot (the
+  /// next chat turn) is processed only from where it differs. Generations in
+  /// different slots keep separate caches: two conversations on one engine
+  /// no longer make each other start over. Up to 8 slots are kept at once;
+  /// beyond that, and when the context's cells run out, the least recently
+  /// used slots are emptied first.
+  ///
+  /// `BitNetSession` picks its own slots, so you only set this when calling
+  /// the engine directly. Slot 0 is the default shared by such calls.
+  final int cacheSlot;
+
   const GenerationOptions({
     this.maxNewTokens = 512,
     this.temperature = 0.7,
@@ -61,7 +76,8 @@ final class GenerationOptions {
     this.grammar,
     this.stop = const [],
     this.addBos = true,
-  });
+    this.cacheSlot = 0,
+  }) : assert(cacheSlot >= 0);
 
   /// Greedy, deterministic decoding with no repetition penalty — for
   /// extraction, classification and other structured output.
@@ -70,7 +86,9 @@ final class GenerationOptions {
     this.grammar,
     this.stop = const [],
     this.addBos = true,
-  })  : temperature = 0,
+    this.cacheSlot = 0,
+  })  : assert(cacheSlot >= 0),
+        temperature = 0,
         topK = 0,
         topP = 1,
         repeatPenalty = 1,
@@ -92,6 +110,7 @@ final class GenerationOptions {
     bool clearGrammar = false,
     List<String>? stop,
     bool? addBos,
+    int? cacheSlot,
   }) =>
       GenerationOptions(
         maxNewTokens: maxNewTokens ?? this.maxNewTokens,
@@ -104,6 +123,7 @@ final class GenerationOptions {
         grammar: clearGrammar ? null : (grammar ?? this.grammar),
         stop: stop ?? this.stop,
         addBos: addBos ?? this.addBos,
+        cacheSlot: cacheSlot ?? this.cacheSlot,
       );
 
   /// Whether two option sets configure the native sampler identically (the
@@ -116,6 +136,26 @@ final class GenerationOptions {
       repeatLastN == o.repeatLastN &&
       seed == o.seed &&
       grammar == o.grammar;
+}
+
+/// How much of a prompt the engine took from its KV cache.
+@immutable
+final class PromptStats {
+  /// Tokens the prompt occupies in the context window.
+  final int tokens;
+
+  /// Leading tokens reused from the cache: already processed for an earlier
+  /// prompt in the same cache slot, so not processed again.
+  final int reused;
+
+  const PromptStats({required this.tokens, required this.reused});
+
+  /// Tokens the engine had to process for this prompt (`tokens - reused`).
+  /// This is what makes a prompt slow on a phone.
+  int get prefilled => tokens - reused;
+
+  @override
+  String toString() => 'PromptStats($tokens tokens, $reused reused)';
 }
 
 /// One chunk of generated text plus the model's confidence in it.
@@ -133,7 +173,11 @@ final class TokenEvent {
   /// unsure. Empty when the backend does not report probabilities.
   final List<double> logprobs;
 
-  const TokenEvent(this.text, [this.logprobs = const []]);
+  /// How the prompt used the KV cache. Set on the first event of a
+  /// generation only, and only by engines that report it.
+  final PromptStats? prompt;
+
+  const TokenEvent(this.text, [this.logprobs = const [], this.prompt]);
 
   @override
   String toString() => 'TokenEvent(${text.length}ch, ${logprobs.length} tok)';

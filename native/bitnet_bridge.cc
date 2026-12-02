@@ -59,9 +59,10 @@ inline int tokenize(const BnContext* bn, const char* text, int len,
                     llama_token* out, int max, bool add_special);
 inline int piece(const BnContext* bn, llama_token t, char* buf, int len);
 inline bool is_eog(const BnContext* bn, llama_token t);
-inline int decode(BnContext* bn, llama_token* toks, int n, int pos0);
-inline bool kv_seq_rm(BnContext* bn, int p0);
+inline int decode(BnContext* bn, llama_token* toks, int n, int pos0, int seq);
+inline bool kv_seq_rm(BnContext* bn, int seq, int p0);
 inline void kv_clear(BnContext* bn);
+inline bool kv_defrag(BnContext* bn);
 inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat);
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf);
 inline void free_model(llama_model* m) { llama_free_model(m); }
@@ -93,16 +94,25 @@ inline bool is_eog(const BnContext* bn, llama_token t) {
            (bn->be.extra_eot_id != LLAMA_TOKEN_NULL && t == bn->be.extra_eot_id);
 }
 
-inline int decode(BnContext* bn, llama_token* toks, int n, int pos0) {
+inline int decode(BnContext* bn, llama_token* toks, int n, int pos0, int seq) {
     // This llama.cpp's llama_batch_get_one takes explicit (pos_0, seq_id).
-    return llama_decode(bn->ctx, llama_batch_get_one(toks, n, pos0, /*seq_id=*/0));
+    return llama_decode(bn->ctx, llama_batch_get_one(toks, n, pos0, seq));
 }
 
-inline bool kv_seq_rm(BnContext* bn, int p0) {
-    return llama_kv_cache_seq_rm(bn->ctx, /*seq_id=*/0, p0, /*p1=*/-1);
+inline bool kv_seq_rm(BnContext* bn, int seq, int p0) {
+    return llama_kv_cache_seq_rm(bn->ctx, seq, p0, /*p1=*/-1);
 }
 
 inline void kv_clear(BnContext* bn) { llama_kv_cache_clear(bn->ctx); }
+
+inline bool kv_defrag(BnContext* bn) {
+    // This llama.cpp needs n contiguous free cells for a batch of n tokens,
+    // so free cells scattered between slots can fail a decode that would
+    // fit. Compact them now (llama_kv_cache_update applies the defrag).
+    llama_kv_cache_defrag(bn->ctx);
+    llama_kv_cache_update(bn->ctx);
+    return true;
+}
 
 inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat) {
     return llama_sampler_init_penalties(
@@ -160,6 +170,9 @@ BnContext* bn_init(const char* model_path, int32_t n_ctx, int32_t n_threads, cha
     cparams.n_threads_batch = static_cast<uint32_t>(threads);
     // A full-context prompt fits in one logical batch (bn_core also chunks).
     cparams.n_batch    = static_cast<uint32_t>(ctx_size);
+    // One KV sequence per cache slot. This llama.cpp's cache is unified:
+    // every sequence shares the n_ctx cells, so this costs no memory.
+    cparams.n_seq_max  = BN_MAX_SLOTS;
     // The I2_S CPU path uses standard (non-fused) attention.
     cparams.flash_attn = false;
     // Micro-batch cap: bounds the ggml compute buffer and keeps each prefill

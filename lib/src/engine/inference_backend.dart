@@ -22,9 +22,10 @@ abstract interface class InferenceBackend {
   /// Throws `BitNetInferenceException` for an invalid grammar.
   void setSampling(GenerationOptions options);
 
-  /// Tokenizes and prefills [prompt] (reusing any shared KV prefix).
+  /// Tokenizes and prefills [prompt] into cache [slot] (reusing any KV
+  /// prefix it shares with that slot's cache).
   /// Throws `BitNetPromptTooLongException` / `BitNetInferenceException`.
-  PromptStatus feedPrompt(String prompt, {required bool addBos});
+  PromptStatus feedPrompt(String prompt, {required bool addBos, int slot = 0});
 
   /// Produces the next token, or `null` at end-of-turn / context full / abort.
   NextToken? nextToken();
@@ -34,6 +35,9 @@ abstract interface class InferenceBackend {
 
   /// Leading prompt tokens the last [feedPrompt] reused from the KV cache.
   int get lastPromptReused;
+
+  /// Tokens the last [feedPrompt] occupied in the KV cache (reused + new).
+  int get lastPromptTokens;
 
   /// Frees the context. Safe to call more than once.
   void free();

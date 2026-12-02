@@ -79,13 +79,18 @@ final class _MsgOk {
 final class _MsgToken {
   final String text;
   final List<double> logprobs;
-  _MsgToken(this.text, this.logprobs);
+
+  /// Set on the first token of a generation only.
+  final PromptStats? prompt;
+  _MsgToken(this.text, this.logprobs, [this.prompt]);
 }
 
 final class _MsgDone {
   final int tokens;
-  final int promptTokensReused;
-  _MsgDone(this.tokens, this.promptTokensReused);
+
+  /// `null` when the prefill was aborted.
+  final PromptStats? prompt;
+  _MsgDone(this.tokens, this.prompt);
 }
 
 final class _MsgError {
@@ -206,12 +211,14 @@ class _InferenceWorker {
         _sampler = o;
       }
 
-      if (backend.feedPrompt(cmd.prompt, addBos: o.addBos) ==
+      if (backend.feedPrompt(cmd.prompt, addBos: o.addBos, slot: o.cacheSlot) ==
           PromptStatus.aborted) {
-        reply.send(_MsgDone(0, 0));
+        reply.send(_MsgDone(0, null));
         return;
       }
-      final reused = backend.lastPromptReused;
+      final stats = PromptStats(
+          tokens: backend.lastPromptTokens, reused: backend.lastPromptReused);
+      PromptStats? unsent = stats;
 
       // Reassembles UTF-8 characters split across token pieces, then strips
       // end-of-turn markers that may themselves span several pieces.
@@ -221,8 +228,9 @@ class _InferenceWorker {
 
       void emit(String text) {
         if (text.isEmpty) return;
-        reply.send(_MsgToken(text, pendingLp));
+        reply.send(_MsgToken(text, pendingLp, unsent));
         pendingLp = <double>[];
+        unsent = null;
       }
 
       while (o.maxNewTokens == 0 || count < o.maxNewTokens) {
@@ -247,7 +255,7 @@ class _InferenceWorker {
         if (tail.isNotEmpty) emit(stop.feed(tail));
         if (!stop.stopped) emit(stop.flush());
       }
-      reply.send(_MsgDone(count, reused));
+      reply.send(_MsgDone(count, stats));
     } catch (e) {
       reply.send(_MsgError(_asBitNet(e)));
     } finally {
@@ -504,10 +512,16 @@ class NativeEngine implements BitNetEngine {
     reply.listen((m) {
       switch (m) {
         case _MsgToken():
-          if (!req.consumerGone) req.controller.add(TokenEvent(m.text, m.logprobs));
+          if (!req.consumerGone) {
+            req.controller.add(TokenEvent(m.text, m.logprobs, m.prompt));
+          }
         case _MsgDone():
-          BitNetLog.log('engine',
-              'req=${req.id} done tokens=${m.tokens} reused=${m.promptTokensReused}');
+          final p = m.prompt;
+          BitNetLog.log(
+              'engine',
+              'req=${req.id} done tokens=${m.tokens} '
+                  'slot=${req.options.cacheSlot} '
+                  'prompt=${p?.tokens ?? 0} reused=${p?.reused ?? 0}');
           req.finish();
         case _MsgError():
           req.finish(m.error);

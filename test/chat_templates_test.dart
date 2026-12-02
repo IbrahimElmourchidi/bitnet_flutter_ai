@@ -27,12 +27,12 @@ void main() {
       expect(out, isNot(contains('<|begin_of_text|>')));
       expect(out, startsWith('Human: You are helpful.'));
       expect(out, contains('hi'));
-      expect(out, endsWith('BITNETAssistant: '));
+      expect(out, endsWith('BITNETAssistant:'));
       // The completed Human turn MUST be closed with <|eot_id|>, not a blank
       // line — with \n\n the model never emits EOS and rambles into emoji filler
       // (verified against the real weights). This is the delimiter it was tuned
       // on. Regression guard for that fix.
-      expect(out, contains('<|eot_id|>BITNETAssistant: '));
+      expect(out, contains('<|eot_id|>BITNETAssistant:'));
       expect(out, isNot(contains('hi\n\nBITNETAssistant')));
     });
 
@@ -49,7 +49,21 @@ void main() {
       // <|eot_id|> delimiters: after "first", after "reply one", after "second".
       expect('<|eot_id|>'.allMatches(out).length, 3);
       expect(out, contains('first<|eot_id|>BITNETAssistant: reply one<|eot_id|>'));
-      expect(out, endsWith('second<|eot_id|>BITNETAssistant: '));
+      expect(out, endsWith('second<|eot_id|>BITNETAssistant:'));
+    });
+
+    test('a generated reply is rendered verbatim in every template', () {
+      final reply = ChatTurn(ChatRole.assistant, 'Sure.');
+      generatedText[reply] = ' Sure.\n';
+      final turns = [
+        const ChatTurn(ChatRole.user, 'q'),
+        reply,
+        const ChatTurn(ChatRole.user, 'q2'),
+      ];
+      expect(chatTemplateFor(ChatTemplateFamily.bitnetLabeled).format(turns, null),
+          contains('BITNETAssistant: Sure.\n<|eot_id|>'));
+      expect(chatTemplateFor(ChatTemplateFamily.chatml).format(turns, null),
+          contains('<|im_start|>assistant\n Sure.\n<|im_end|>'));
     });
 
     test('falconTagged uses <|role|> tags, open <|assistant|> cue, no BOS', () {

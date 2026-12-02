@@ -130,6 +130,19 @@ class BitNetBindings {
   late final _bn_last_prompt_reused = _bn_last_prompt_reusedPtr
       .asFunction<int Function(ffi.Pointer<BnContext>)>();
 
+  /// Diagnostics: how many tokens the last bn_prompt / bn_prompt_slot occupied
+  /// in the KV cache (reused + prefilled). -1 if ctx is NULL.
+  int bn_last_prompt_tokens(ffi.Pointer<BnContext> ctx) {
+    return _bn_last_prompt_tokens(ctx);
+  }
+
+  late final _bn_last_prompt_tokensPtr =
+      _lookup<ffi.NativeFunction<ffi.Int32 Function(ffi.Pointer<BnContext>)>>(
+        'bn_last_prompt_tokens',
+      );
+  late final _bn_last_prompt_tokens = _bn_last_prompt_tokensPtr
+      .asFunction<int Function(ffi.Pointer<BnContext>)>();
+
   /// Return model metadata by GGUF key (e.g. "general.name").
   /// The returned pointer points into a per-context scratch buffer: it is valid
   /// only until the next bn_meta() call on the same context (or bn_free).
@@ -270,6 +283,50 @@ class BitNetBindings {
         int Function(
           ffi.Pointer<BnContext>,
           ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// bn_prompt for a cache slot: the prompt reuses, and then replaces, only the
+  /// KV cache of [slot] (any non-negative number chosen by the caller), and the
+  /// following bn_next_token calls generate into it.
+  ///
+  /// Up to BN_MAX_SLOTS slots keep their cache at once; a new slot beyond that
+  /// takes the place of the least recently used one. All slots share the
+  /// context's n_ctx cells: when a prompt or a generated token does not fit,
+  /// the least recently used OTHER slots are emptied to make room. A slot's
+  /// own prompt plus reply can still use the whole context window.
+  ///
+  /// Returns as bn_prompt. A negative slot is an error.
+  int bn_prompt_slot(
+    ffi.Pointer<BnContext> ctx,
+    ffi.Pointer<ffi.Char> prompt,
+    int add_bos,
+    int slot,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_err,
+  ) {
+    return _bn_prompt_slot(ctx, prompt, add_bos, slot, out_err);
+  }
+
+  late final _bn_prompt_slotPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<BnContext>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int32,
+            ffi.Int32,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('bn_prompt_slot');
+  late final _bn_prompt_slot = _bn_prompt_slotPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<BnContext>,
+          ffi.Pointer<ffi.Char>,
+          int,
           int,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )

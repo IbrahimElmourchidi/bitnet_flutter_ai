@@ -15,7 +15,7 @@
  *   bn_init(fsPath, nCtx, nThreads)                    -> Promise<handle|null>
  *   bn_set_sampling(handle, temp, topK, topP, repeat, lastN, seed, grammar)
  *                                                      -> Promise<{ok, error}>
- *   bn_prompt(handle, prompt, addBos)                  -> Promise<{rc, error}>
+ *   bn_prompt(handle, prompt, addBos, slot)  -> Promise<{rc, error, promptTokens, reused}>
  *   bn_next_token(handle)          -> Promise<{done, bytes: Uint8Array|null, logprob, error}>
  *   bn_token_count(handle, text, addBos)               -> Promise<int>
  *   bn_free(handle)                                    -> Promise<void>
@@ -60,8 +60,8 @@
         grammar: grammar,
       });
     },
-    bn_prompt: function (ctx, prompt, addBos) {
-      return call('prompt', { ctx: ctx, prompt: prompt, addBos: addBos });
+    bn_prompt: function (ctx, prompt, addBos, slot) {
+      return call('prompt', { ctx: ctx, prompt: prompt, addBos: addBos, slot: slot });
     },
     bn_token_count: function (ctx, text, addBos) {
       return call('count', { ctx: ctx, text: text, addBos: addBos });

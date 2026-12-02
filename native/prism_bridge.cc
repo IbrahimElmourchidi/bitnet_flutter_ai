@@ -37,6 +37,16 @@ static bool prism_wasm_load_progress(float progress, void* /*user_data*/) {
 
 struct BnBackendExtra {
     const llama_vocab* vocab = nullptr;
+    // Reused for every decode: tokens with explicit positions and sequence
+    // (llama_batch_get_one always targets sequence 0).
+    llama_batch batch = {};
+
+    BnBackendExtra() = default;
+    BnBackendExtra(const BnBackendExtra&) = delete;
+    BnBackendExtra& operator=(const BnBackendExtra&) = delete;
+    ~BnBackendExtra() {
+        if (batch.token) llama_batch_free(batch);
+    }
 };
 
 namespace bnapi {
@@ -48,9 +58,10 @@ inline int tokenize(const BnContext* bn, const char* text, int len,
                     llama_token* out, int max, bool add_special);
 inline int piece(const BnContext* bn, llama_token t, char* buf, int len);
 inline bool is_eog(const BnContext* bn, llama_token t);
-inline int decode(BnContext* bn, llama_token* toks, int n, int pos0);
-inline bool kv_seq_rm(BnContext* bn, int p0);
+inline int decode(BnContext* bn, llama_token* toks, int n, int pos0, int seq);
+inline bool kv_seq_rm(BnContext* bn, int seq, int p0);
 inline void kv_clear(BnContext* bn);
+inline bool kv_defrag(BnContext* bn);
 inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat);
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf);
 inline void free_model(llama_model* m) { llama_model_free(m); }
@@ -77,17 +88,28 @@ inline bool is_eog(const BnContext* bn, llama_token t) {
     return llama_vocab_is_eog(bn->be.vocab, t);
 }
 
-inline int decode(BnContext* bn, llama_token* toks, int n, int /*pos0*/) {
-    // Modern batch: positions continue from the KV state (kv_seq_rm keeps it
-    // in step with bn->kv_tokens).
-    return llama_decode(bn->ctx, llama_batch_get_one(toks, n));
+inline int decode(BnContext* bn, llama_token* toks, int n, int pos0, int seq) {
+    llama_batch& b = bn->be.batch;
+    b.n_tokens = n;
+    for (int i = 0; i < n; ++i) {
+        b.token[i]     = toks[i];
+        b.pos[i]       = pos0 + i;
+        b.n_seq_id[i]  = 1;
+        b.seq_id[i][0] = seq;
+        b.logits[i]    = (i == n - 1);  // logits for the last token only
+    }
+    return llama_decode(bn->ctx, b);
 }
 
-inline bool kv_seq_rm(BnContext* bn, int p0) {
-    return llama_memory_seq_rm(llama_get_memory(bn->ctx), /*seq_id=*/0, p0, /*p1=*/-1);
+inline bool kv_seq_rm(BnContext* bn, int seq, int p0) {
+    return llama_memory_seq_rm(llama_get_memory(bn->ctx), seq, p0, /*p1=*/-1);
 }
 
 inline void kv_clear(BnContext* bn) { llama_memory_clear(llama_get_memory(bn->ctx), true); }
+
+// This llama.cpp already compacts the cache itself before llama_decode
+// reports that a batch does not fit.
+inline bool kv_defrag(BnContext* /*bn*/) { return false; }
 
 inline llama_sampler* penalties(const BnContext* /*bn*/, int last_n, float repeat) {
     return llama_sampler_init_penalties(last_n, repeat, /*freq=*/0.0f, /*present=*/0.0f);
@@ -131,6 +153,10 @@ BnContext* bn_init(const char* model_path, int32_t n_ctx, int32_t n_threads, cha
     cparams.n_batch         = static_cast<uint32_t>(ctx_size);
     cparams.n_threads       = threads;
     cparams.n_threads_batch = threads;
+    // One KV sequence per cache slot, all sharing the n_ctx cells (without
+    // kv_unified, each sequence would get only n_ctx / n_seq_max of them).
+    cparams.n_seq_max       = BN_MAX_SLOTS;
+    cparams.kv_unified      = true;
 
     llama_context* lctx = llama_init_from_model(model, cparams);
     if (!lctx) {
@@ -143,5 +169,7 @@ BnContext* bn_init(const char* model_path, int32_t n_ctx, int32_t n_threads, cha
     bn->model    = model;
     bn->ctx      = lctx;
     bn->be.vocab = llama_model_get_vocab(model);
+    // Holds one prefill chunk (bn_core never decodes more than n_batch).
+    bn->be.batch = llama_batch_init(ctx_size, /*embd=*/0, /*n_seq_max=*/1);
     return bn_core_attach(bn, ctx_size);
 }

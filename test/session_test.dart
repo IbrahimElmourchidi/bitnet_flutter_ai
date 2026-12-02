@@ -28,7 +28,7 @@ void main() {
       // <|begin_of_text|> literal (llama.cpp prepends BOS via addBos).
       expect(engine.lastPrompt, contains('Human: You are helpful.'));
       expect(engine.lastPrompt, contains('Hi'));
-      expect(engine.lastPrompt, endsWith('BITNETAssistant: '));
+      expect(engine.lastPrompt, endsWith('BITNETAssistant:'));
     });
 
     test('hallucinated turn-opener in reply is stripped before entering history',
@@ -47,6 +47,29 @@ void main() {
       expect(session.history.last.content, 'Hello! I am BITNETAssistant.');
       expect(session.history.last.content, isNot(contains('User:')));
       expect(session.history.last.content, isNot(contains('ANSWER:')));
+    });
+
+    test('past replies are rendered exactly as generated (KV cache reuse)',
+        () async {
+      // The model writes its own leading space after the cue; the next
+      // prompt must contain the reply byte-for-byte as generated so it
+      // tokenizes the same way, while history and the stream are trimmed.
+      final engine = FakeEngine(tokens: [' Start', ' here', '.\n']);
+      final session = BitNetSession(engine: engine);
+      final pieces = await session.chat('Hi').toList();
+      expect(pieces.first, 'Start', reason: 'no leading space in the stream');
+      expect(session.history.last.content, 'Start here.');
+
+      engine.reply = 'ok';
+      await session.chat('Next').toList();
+      expect(engine.lastPrompt,
+          contains('BITNETAssistant: Start here.\n<|eot_id|>Human: Next'));
+    });
+
+    test('a reply that is only whitespace rolls the user turn back', () async {
+      final session = BitNetSession(engine: FakeEngine(tokens: [' ', '\n']));
+      await session.chat('Hi').toList();
+      expect(session.history, isEmpty);
     });
 
     test('history is trimmed to maxHistoryTurns', () async {

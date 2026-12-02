@@ -7,7 +7,8 @@
  *   BitNetWasm.bn_init(modelPath, nCtx, nThreads) -> handle (number) | null
  *   BitNetWasm.bn_set_sampling(handle, temp, topK, topP, repeat, lastN, seed, grammar)
  *                                                 -> { ok: bool, error: string|null }
- *   BitNetWasm.bn_prompt(handle, prompt, addBos)  -> { rc: int, error: string|null }
+ *   BitNetWasm.bn_prompt(handle, prompt, addBos, slot)
+ *       -> { rc: int, error: string|null, promptTokens: int, reused: int }
  *   BitNetWasm.bn_next_token(handle)
  *       -> { done: bool, bytes: Uint8Array|null, logprob: number, error: string|null }
  *   BitNetWasm.bn_token_count(handle, text, addBos) -> int (-1 on error)
@@ -126,14 +127,18 @@ val wasm_bn_set_sampling(double handle, double temperature, int top_k, double to
     return result;
 }
 
-// BitNetWasm.bn_prompt(handle, prompt, addBos) -> { rc, error }
-val wasm_bn_prompt(double handle, const std::string& prompt, int add_bos) {
+// BitNetWasm.bn_prompt(handle, prompt, addBos, slot)
+//     -> { rc, error, promptTokens, reused }
+val wasm_bn_prompt(double handle, const std::string& prompt, int add_bos, int slot) {
     char* err = nullptr;
-    const int32_t rc = bn_prompt(handle_to_ctx(handle), prompt.c_str(),
-                                 static_cast<int32_t>(add_bos), &err);
+    BnContext* ctx = handle_to_ctx(handle);
+    const int32_t rc = bn_prompt_slot(ctx, prompt.c_str(), static_cast<int32_t>(add_bos),
+                                      static_cast<int32_t>(slot), &err);
     val result = val::object();
     result.set("rc", rc);
     result.set("error", take_err(err));
+    result.set("promptTokens", bn_last_prompt_tokens(ctx));
+    result.set("reused", bn_last_prompt_reused(ctx));
     return result;
 }
 

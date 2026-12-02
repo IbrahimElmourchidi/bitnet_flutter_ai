@@ -1,6 +1,21 @@
 import '../model/bitnet_model_info.dart' show ChatTemplateFamily;
 import 'bitnet_session.dart' show ChatRole, ChatTurn;
 
+/// The exact text the model generated for an assistant [ChatTurn], before
+/// the session trimmed it for display (set by `BitNetSession`).
+///
+/// Templates render a past reply from this text when it is known, so the
+/// next prompt tokenizes to the same tokens the model produced. The native
+/// engine then reuses the whole previous reply from its KV cache instead of
+/// prefilling it again. Trimming, or adding a space the model did not
+/// generate, changes the tokens at the start of the reply and breaks reuse
+/// from that point on.
+final Expando<String> generatedText = Expando<String>('generatedText');
+
+/// Assistant [t]'s content as the model generated it, or trimmed when that
+/// is not known (a turn the session did not generate).
+String _assistantText(ChatTurn t) => generatedText[t] ?? t.content.trim();
+
 /// Resolves a model's [ChatTemplateFamily] to the concrete prompt formatter and
 /// end-of-turn stop markers it was fine-tuned on.
 ///
@@ -29,7 +44,7 @@ String _roleTag(ChatRole r) => switch (r) {
     };
 
 // ---------------------------------------------------------------------------
-// BitNet b1.58 2B-4T — `Human: ` / `BITNETAssistant: ` labels, with every
+// BitNet b1.58 2B-4T — `Human: ` / `BITNETAssistant:` labels, with every
 // COMPLETED turn terminated by the special `<|eot_id|>` token:
 //   {bos}Human: {content}<|eot_id|>BITNETAssistant: {content}<|eot_id|>...
 //
@@ -43,6 +58,16 @@ String _roleTag(ChatRole r) => switch (r) {
 // model was fine-tuned with `<|eot_id|>` (id 128009) as the turn delimiter; the
 // blank-line format is out-of-distribution and leaves the turn "open".
 //
+// The generation cue ends on `BITNETAssistant:` with NO trailing space. A
+// trailing space is a token of its own, while the model writes its first word
+// with the space attached (` Start`). With the space in the cue, the next
+// turn's prompt (`BITNETAssistant: Start…`) tokenized differently from what
+// was in the KV cache, so every previous reply was prefilled again. Without
+// it the model generates the space itself, a past reply is rendered exactly
+// as generated (see [generatedText]), and the KV cache keeps the whole reply.
+// Measured on the 2B-4T GGUF, greedy, 10 questions: answers equally good, all
+// stopped on `<|eot_id|>`, and JSON extraction was more accurate.
+//
 // The system prompt has no dedicated role: it is folded into the first Human
 // turn, separated from the user's message by a blank line (that blank line is
 // WITHIN a turn and is fine — only the turn DELIMITER must be `<|eot_id|>`).
@@ -55,6 +80,7 @@ String _roleTag(ChatRole r) => switch (r) {
 // ---------------------------------------------------------------------------
 String _formatBitnetLabeled(List<ChatTurn> turns, String? systemPrompt) {
   const eot = '<|eot_id|>';
+  const cue = 'BITNETAssistant:';
   final buf = StringBuffer();
   final sys = systemPrompt?.trim();
   var prependedSystem = false;
@@ -65,14 +91,16 @@ String _formatBitnetLabeled(List<ChatTurn> turns, String? systemPrompt) {
         buf.write('Human: ${t.content.trim()}$eot');
       case ChatRole.user:
         if (!prependedSystem && sys != null && sys.isNotEmpty) {
-          buf.write('Human: $sys\n\n${t.content.trim()}${eot}BITNETAssistant: ');
+          buf.write('Human: $sys\n\n${t.content.trim()}$eot$cue');
           prependedSystem = true;
         } else {
-          buf.write('Human: ${t.content.trim()}${eot}BITNETAssistant: ');
+          buf.write('Human: ${t.content.trim()}$eot$cue');
         }
       case ChatRole.assistant:
-        // Prior assistant reply in multi-turn history — close its turn.
-        buf.write('${t.content.trim()}$eot');
+        // Prior assistant reply in multi-turn history — close its turn. The
+        // model's own text already starts with its space; a reply the session
+        // did not generate gets the conventional one.
+        buf.write('${generatedText[t] ?? ' ${t.content.trim()}'}$eot');
     }
   }
   return buf.toString();
@@ -91,7 +119,9 @@ String _formatFalconTagged(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|system|>\n${systemPrompt.trim()}\n');
   }
   for (final t in turns) {
-    buf.write('<|${_roleTag(t.role)}|>\n${t.content.trim()}\n');
+    final body =
+        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    buf.write('<|${_roleTag(t.role)}|>\n$body\n');
   }
   buf.write('<|assistant|>\n');
   return buf.toString();
@@ -110,7 +140,9 @@ String _formatChatml(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|im_start|>system\n${systemPrompt.trim()}<|im_end|>\n');
   }
   for (final t in turns) {
-    buf.write('<|im_start|>${_roleTag(t.role)}\n${t.content.trim()}<|im_end|>\n');
+    final body =
+        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    buf.write('<|im_start|>${_roleTag(t.role)}\n$body<|im_end|>\n');
   }
   buf.write('<|im_start|>assistant\n');
   return buf.toString();
@@ -121,6 +153,13 @@ String _formatChatml(List<ChatTurn> turns, String? systemPrompt) {
 // assistant cue prefills an empty `<think></think>` block so the (slow,
 // on-device) model skips reasoning and answers directly, matching Qwen3's
 // `enable_thinking=false` behaviour.
+//
+// Past assistant turns are rendered WITHOUT the think block, as Qwen3's own
+// chat template does for every reply before the latest user message. The
+// cost: the KV cache diverges right after each previous reply's
+// `<|im_start|>assistant\n`, so the previous reply is prefilled again on
+// the next turn. Rendering it with the empty block would keep the cache but
+// feed the model a history format it was not trained on.
 // ---------------------------------------------------------------------------
 String _formatChatmlQwen3(List<ChatTurn> turns, String? systemPrompt) {
   final buf = StringBuffer();
@@ -128,7 +167,9 @@ String _formatChatmlQwen3(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|im_start|>system\n${systemPrompt.trim()}<|im_end|>\n');
   }
   for (final t in turns) {
-    buf.write('<|im_start|>${_roleTag(t.role)}\n${t.content.trim()}<|im_end|>\n');
+    final body =
+        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    buf.write('<|im_start|>${_roleTag(t.role)}\n$body<|im_end|>\n');
   }
   buf.write('<|im_start|>assistant\n<think>\n\n</think>\n\n');
   return buf.toString();

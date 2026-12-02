@@ -89,5 +89,119 @@ void main() {
       }
       expect(session.history.length, lessThanOrEqualTo(3));
     });
+
+    test('drops a block of turns at the cap, not one turn per message',
+        () async {
+      // A dropped turn changes the start of the prompt, so the native KV
+      // cache is lost. Dropping a block means that happens once per block.
+      final engine = FakeEngine(tokens: ['ok']);
+      final session = BitNetSession(engine: engine, maxHistoryTurns: 8);
+      expect(session.trimHistoryTo, 4);
+
+      final firstUserTurn = <String>[];
+      for (var i = 1; i <= 12; i++) {
+        await session.chat('turn $i').toList();
+        firstUserTurn.add(session.history.first.content);
+        expect(session.history.first.role, ChatRole.user);
+        expect(session.history.length, lessThanOrEqualTo(8));
+      }
+      // The window start moves only when a block is dropped: turn 5's
+      // message makes 9 entries, so the oldest go down to 4 (two whole
+      // pairs) plus the new message.
+      expect(firstUserTurn, [
+        'turn 1', 'turn 1', 'turn 1', 'turn 1', //
+        'turn 3', 'turn 3', //
+        'turn 5', 'turn 5', //
+        'turn 7', 'turn 7', //
+        'turn 9', 'turn 9',
+      ]);
+    });
+
+    test('a context-budget overflow also drops a block', () async {
+      // 1 token per character; a 4096-token context minus 512 reserved.
+      final engine = FakeEngine(tokens: ['x' * 400], tokenCounter: (t) => t.length);
+      final session = BitNetSession(engine: engine, maxHistoryTurns: 100);
+      final sizes = <int>[];
+      for (var i = 0; i < 12; i++) {
+        await session.chat('q' * 400).toList();
+        sizes.add(session.history.length);
+      }
+      // Grows to the budget, then falls to half in one go — never a
+      // one-turn-per-message slide.
+      for (var i = 1; i < sizes.length; i++) {
+        expect(sizes[i] == sizes[i - 1] + 2 || sizes[i] <= sizes[i - 1] ~/ 2 + 2,
+            isTrue,
+            reason: 'history sizes $sizes');
+      }
+      expect(sizes.reduce((a, b) => a < b ? a : b), lessThan(sizes.reduce((a, b) => a > b ? a : b)));
+    });
+
+    test('summarizeDroppedTurns keeps the facts from dropped turns', () async {
+      final engine = FakeEngine(tokens: ['ok']);
+      final session = BitNetSession(
+          engine: engine,
+          systemPrompt: 'Be brief.',
+          maxHistoryTurns: 6,
+          summarizeDroppedTurns: true);
+      await session.chat('My name is Sara.').toList();
+      await session.chat('turn 2').toList();
+      await session.chat('turn 3').toList();
+      expect(engine.prompts, hasLength(3));
+      expect(session.memory, isNull);
+
+      // turn 4's message makes 7 entries > 6: the first two pairs are
+      // dropped, so this turn first lists their facts (one extra
+      // generation), then chats with the facts in the prompt.
+      engine.reply = '- Name: Sara\n- Income: None\n- Goals: Not provided\n';
+      await session.chat('turn 4').toList();
+      expect(engine.prompts, hasLength(5));
+      expect(engine.prompts[3], contains('- My name is Sara.\n- turn 2'));
+      expect(engine.prompts[3], isNot(contains('Be brief.')));
+      expect(engine.prompts[3], isNot(contains('ok')),
+          reason: "only the user's messages are summarised");
+      expect(session.memory, 'Name: Sara');
+      expect(
+          engine.prompts[4],
+          contains('Be brief.\n\n'
+              'Facts the user shared earlier in this conversation:\n'
+              '- Name: Sara'));
+
+      // No drop on the next turn: no extra generation, same facts.
+      engine.reply = 'ok';
+      await session.chat('turn 5').toList();
+      expect(engine.prompts, hasLength(6));
+      expect(engine.prompts[5], contains('- Name: Sara'));
+
+      // The next drop appends new facts; a model answer of "None" adds none.
+      engine.reply = 'None';
+      await session.chat('turn 6').toList();
+      expect(engine.prompts, hasLength(8));
+      expect(session.memory, 'Name: Sara');
+
+      session.clearHistory();
+      expect(session.memory, isNull);
+    });
+
+    test('without summarizeDroppedTurns nothing extra is generated', () async {
+      final engine = FakeEngine(tokens: ['ok']);
+      final session = BitNetSession(engine: engine, maxHistoryTurns: 4);
+      for (var i = 0; i < 6; i++) {
+        await session.chat('turn $i').toList();
+      }
+      expect(engine.prompts, hasLength(6));
+      expect(session.memory, isNull);
+    });
+
+    test('trimHistoryTo can be set explicitly', () async {
+      final engine = FakeEngine(tokens: ['ok']);
+      final session =
+          BitNetSession(engine: engine, maxHistoryTurns: 6, trimHistoryTo: 2);
+      for (var i = 1; i <= 4; i++) {
+        await session.chat('turn $i').toList();
+      }
+      // turn 4's user message made 7 entries > 6: down to 2 (+ the message).
+      expect(session.history.map((t) => t.content).toList(),
+          ['turn 3', 'ok', 'turn 4', 'ok']);
+    });
   });
 }

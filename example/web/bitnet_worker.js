@@ -116,8 +116,9 @@ onmessage = async function (ev) {
         break;
       }
       case 'prompt': {
-        var p = Module.bn_prompt(msg.ctx, msg.prompt, msg.addBos);
-        postMessage({ type: 'result', id: id, value: { rc: p.rc, error: p.error } });
+        var p = Module.bn_prompt(msg.ctx, msg.prompt, msg.addBos, msg.slot || 0);
+        postMessage({ type: 'result', id: id, value: {
+          rc: p.rc, error: p.error, promptTokens: p.promptTokens, reused: p.reused } });
         break;
       }
       case 'next': {

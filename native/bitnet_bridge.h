@@ -21,7 +21,13 @@
  * decode) and bn_last_prompt_reused. bn_prompt now reuses the longest common
  * KV-cache prefix with the previous prompt instead of re-prefilling it.
  * Both native backends (bitnet_bridge.cc, prism_bridge.cc) implement the full
- * v2 ABI through the shared core in bn_core.inc.
+ * ABI through the shared core in bn_core.inc.
+ *
+ * ABI version 3 adds cache slots: bn_prompt_slot keeps a separate KV cache
+ * per slot (several conversations on one context no longer evict each
+ * other), and bn_last_prompt_tokens reports the prompt size. bn_prompt is
+ * bn_prompt_slot with slot 0. Prefix reuse also matches by text, so a
+ * previous reply that re-tokenizes differently is still reused.
  */
 
 #ifdef __cplusplus
@@ -39,7 +45,13 @@ extern "C" {
 typedef struct BnContext BnContext;
 
 /** Version of this C ABI. Bumped on any incompatible change. */
-#define BN_ABI_VERSION 2
+#define BN_ABI_VERSION 3
+
+/**
+ * How many cache slots keep their KV cache at the same time. A prompt for
+ * another slot takes the least recently used one's place.
+ */
+#define BN_MAX_SLOTS 8
 
 /**
  * Returns BN_ABI_VERSION of the compiled library. The Dart side refuses to
@@ -235,6 +247,37 @@ void bn_set_abort_flag(BnContext* ctx, volatile int32_t* flag);
  * the KV cache (i.e. did not re-prefill). -1 if ctx is NULL.
  */
 int32_t bn_last_prompt_reused(const BnContext* ctx);
+
+/* ------------------------------------------------------------------
+ * ABI v3
+ * ------------------------------------------------------------------ */
+
+/**
+ * bn_prompt for a cache slot: the prompt reuses, and then replaces, only the
+ * KV cache of [slot] (any non-negative number chosen by the caller), and the
+ * following bn_next_token calls generate into it.
+ *
+ * Up to BN_MAX_SLOTS slots keep their cache at once; a new slot beyond that
+ * takes the place of the least recently used one. All slots share the
+ * context's n_ctx cells: when a prompt or a generated token does not fit,
+ * the least recently used OTHER slots are emptied to make room. A slot's
+ * own prompt plus reply can still use the whole context window.
+ *
+ * Returns as bn_prompt. A negative slot is an error.
+ */
+int32_t bn_prompt_slot(
+    BnContext*   ctx,
+    const char*  prompt,
+    int32_t      add_bos,
+    int32_t      slot,
+    char**       out_err
+);
+
+/**
+ * Diagnostics: how many tokens the last bn_prompt / bn_prompt_slot occupied
+ * in the KV cache (reused + prefilled). -1 if ctx is NULL.
+ */
+int32_t bn_last_prompt_tokens(const BnContext* ctx);
 
 #ifdef __cplusplus
 } /* extern "C" */

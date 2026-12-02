@@ -9,6 +9,59 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ## Unreleased
 
+Chat turns no longer process the whole conversation again. Measured on Linux
+with BitNet 2B-4T (greedy, 48-token replies, a 10-turn chat, a second chat on
+the same engine, then the first chat again), tokens processed per turn:
+
+| Turns | Before | After |
+|---|---|---|
+| 2–6 (history growing) | 52–68 | 14–16 |
+| 7–10 (history at the 12-entry cap) | 289–306 every turn | 14–15; 173–182 once per dropped block |
+| First chat again, after the second chat | 305 | 14 |
+
+Requires the **bn C ABI v3** native libraries. Android (`jniLibs/`), Linux
+and Web are rebuilt in this release; the **iOS xcframeworks must be rebuilt
+on a Mac** (`tool/build_ios.sh`, `tool/build_ios_prism.sh`).
+
+### Fixed
+
+- **Each chat turn prefilled the previous reply again.** The BitNet 2B-4T
+  prompt ended on `BITNETAssistant: ` with a trailing space, which is a token
+  of its own, while the model writes its first word with the space attached.
+  The cue now ends on `BITNETAssistant:`. Answers measured as good or better,
+  and JSON extraction got more accurate. Past replies are rendered exactly as
+  generated (not trimmed), and the native prefix match continues by text when
+  re-tokenizing a reply gives different tokens (e.g. `.` + `\n` vs `.\n`).
+- **Once the history reached `maxHistoryTurns`, every turn prefilled the whole
+  history.** Dropping the oldest turn changed the start of the prompt. Turns
+  are now dropped in one block (see `trimHistoryTo`), so this happens once
+  per block.
+- **Two sessions on one engine evicted each other's cache**, and a session's
+  own `summarize` / `assist` / `extract` evicted its chat's cache. Each
+  session now has its own KV cache slots.
+
+### Added
+
+- `BitNetSession(trimHistoryTo:)`: how many entries are left when the history
+  goes over `maxHistoryTurns` or the context budget (default: half).
+- `BitNetSession(summarizeDroppedTurns: true)` and `BitNetSession.memory`:
+  facts the user stated in dropped turns are listed by the model (one extra
+  generation per dropped block) and added to every later prompt.
+- `GenerationOptions.cacheSlot`: separate KV caches per slot (up to 8 at once,
+  least recently used emptied first, also when the context's cells run out).
+- `PromptStats` (`tokens`, `reused`, `prefilled`), on the first `TokenEvent`
+  of a generation and as `BitNetSession.lastPromptStats`.
+- C ABI v3: `bn_prompt_slot`, `bn_last_prompt_tokens` (`BN_MAX_SLOTS` = 8).
+
+### Changed
+
+- The streamed chat reply no longer starts with whitespace, and a reply that
+  is only whitespace rolls the user turn back like an empty one.
+- Greedy output can differ in the last digits of the logprobs (and so,
+  rarely, in a near-tied token) depending on what else is in the KV cache:
+  attention sums in another float order when a sequence's cells start at an
+  offset that is not a multiple of 8.
+
 ## 0.3.0-beta.1 — 2026-11-13
 
 > **Known limitations of this beta** (planned for 0.3.0 stable):

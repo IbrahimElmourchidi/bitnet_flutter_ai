@@ -1,5 +1,5 @@
 /**
- * bn_core.inc — backend-independent implementation of the bn_* C ABI (v2).
+ * bn_core.inc — backend-independent implementation of the bn_* C ABI (v3).
  *
  * Included (not compiled on its own) by bitnet_bridge.cc and prism_bridge.cc.
  * The two llama.cpp generations they target differ only in a handful of calls
@@ -16,9 +16,13 @@
  *                                            // returns -needed when max too small
  *     int  piece     (const BnContext*, llama_token, char* buf, int len);
  *     bool is_eog    (const BnContext*, llama_token);
- *     int  decode    (BnContext*, llama_token*, int n, int pos0);
- *     bool kv_seq_rm (BnContext*, int p0);   // drop positions [p0, end)
- *     void kv_clear  (BnContext*);
+ *     int  decode    (BnContext*, llama_token*, int n, int pos0, int seq);
+ *                                            // n tokens at positions [pos0, pos0+n)
+ *                                            // of sequence seq; llama_decode's rc
+ *     bool kv_seq_rm (BnContext*, int seq, int p0);  // drop seq's [p0, end)
+ *     void kv_clear  (BnContext*);           // every sequence
+ *     bool kv_defrag (BnContext*);           // compact free cells; false if
+ *                                            // there is nothing to do
  *     llama_sampler* penalties(const BnContext*, int last_n, float repeat);
  *     llama_sampler* grammar  (const BnContext*, const char* gbnf);
  *     void free_model(llama_model*);
@@ -29,10 +33,20 @@
  * with bn_core_attach().
  *
  * Design notes
- *  - KV prefix reuse: kv_tokens mirrors exactly which tokens occupy KV
- *    positions [0, n). A new prompt keeps the longest common prefix and decodes
- *    only the rest, so a fixed system prompt + few-shot block (Fino's
- *    transaction extractor) is prefilled once, not on every voice entry.
+ *  - KV prefix reuse: each sequence's `tokens` mirrors exactly which tokens
+ *    occupy its KV positions [0, n). A new prompt keeps the longest common
+ *    prefix and decodes only the rest, so a fixed system prompt + few-shot
+ *    block (Fino's transaction extractor) is prefilled once, not on every
+ *    voice entry. The prefix is matched by text as well as by token (see
+ *    bn_text_match), so a chat's previous reply is reused even when
+ *    re-tokenizing it gives different tokens.
+ *  - Cache slots: the context holds up to BN_MAX_SLOTS KV sequences in one
+ *    unified cache (the cells are shared, so this costs no memory). The
+ *    caller picks a slot per prompt (bn_prompt_slot), e.g. one per chat
+ *    session, so two conversations on one engine keep their own caches. A
+ *    new slot beyond BN_MAX_SLOTS takes the least recently used one's
+ *    sequence; when the cells run out, other sequences are emptied, least
+ *    recently used first (bn_decode).
  *  - Sampling is done by hand (not llama_sampler_sample) so that we can
  *    (a) report the raw log-probability of the chosen token for confidence
  *    scores and (b) apply a GBNF grammar cheaply: sample unconstrained first
@@ -57,6 +71,14 @@
 #include <string>
 #include <vector>
 
+// One KV sequence (llama seq_id = its index in BnContext::seqs).
+struct BnSeq {
+    int32_t  slot = -1;     // the caller's cache slot; -1 = unused
+    uint64_t last_use = 0;  // BnContext::clock at the last prompt
+    // Tokens whose K/V currently occupy positions [0, tokens.size()).
+    std::vector<llama_token> tokens;
+};
+
 struct BnContext {
     llama_model*   model   = nullptr;
     llama_context* ctx     = nullptr;
@@ -65,11 +87,13 @@ struct BnContext {
     llama_sampler* chain   = nullptr;   // penalties → (greedy | top_k → top_p → temp → dist)
     llama_sampler* grammar = nullptr;   // optional GBNF constraint
 
-    // Tokens whose K/V currently occupy positions [0, kv_tokens.size()).
-    std::vector<llama_token> kv_tokens;
+    std::vector<BnSeq> seqs;  // BN_MAX_SLOTS (or the context's n_seq_max)
+    int      seq   = 0;       // sequence the current generation uses
+    uint64_t clock = 0;
     int n_ctx   = 0;
     int n_batch = 0;
     int last_reused = 0;
+    int last_prompt_tokens = 0;
 
     volatile int32_t* abort_flag = nullptr;
 
@@ -103,11 +127,92 @@ static bool bn_abort_cb(void* data) {
     return bn_aborted(static_cast<const BnContext*>(data));
 }
 
-// KV contents are unknown (aborted / failed decode): forget all of it so the
-// next prompt does a full, correct prefill.
-static void bn_invalidate_kv(BnContext* bn) {
+// Tokens of the current sequence.
+static std::vector<llama_token>& bn_kv(BnContext* bn) { return bn->seqs[bn->seq].tokens; }
+
+static void bn_clear_all(BnContext* bn) {
     bnapi::kv_clear(bn);
-    bn->kv_tokens.clear();
+    for (BnSeq& s : bn->seqs) s.tokens.clear();
+}
+
+// Empties sequence i (its slot keeps it, and prefills in full next time).
+static void bn_empty_seq(BnContext* bn, int i) {
+    if (bn->seqs[i].tokens.empty()) return;
+    if (!bnapi::kv_seq_rm(bn, i, 0)) {
+        bn_clear_all(bn);
+        return;
+    }
+    bn->seqs[i].tokens.clear();
+}
+
+// The current sequence's KV contents are unknown (aborted / failed decode):
+// forget them so its next prompt does a full, correct prefill. Other slots
+// keep their caches.
+static void bn_invalidate_kv(BnContext* bn) {
+    if (!bnapi::kv_seq_rm(bn, bn->seq, 0)) {
+        bn_clear_all(bn);
+        return;
+    }
+    bn_kv(bn).clear();
+}
+
+// Makes [slot]'s sequence the current one. A slot without one takes an
+// unused sequence, or else the least recently used one's.
+static void bn_select_slot(BnContext* bn, int32_t slot) {
+    const int n = static_cast<int>(bn->seqs.size());
+    int pick = -1;
+    for (int i = 0; i < n && pick < 0; ++i) {
+        if (bn->seqs[i].slot == slot) pick = i;
+    }
+    for (int i = 0; i < n && pick < 0; ++i) {
+        if (bn->seqs[i].slot < 0) pick = i;
+    }
+    if (pick < 0) {
+        pick = 0;
+        for (int i = 1; i < n; ++i) {
+            if (bn->seqs[i].last_use < bn->seqs[pick].last_use) pick = i;
+        }
+    }
+    if (bn->seqs[pick].slot != slot) bn_empty_seq(bn, pick);
+    bn->seqs[pick].slot = slot;
+    bn->seqs[pick].last_use = ++bn->clock;
+    bn->seq = pick;
+}
+
+// Empties the least recently used non-empty sequence other than the current
+// one. False when there is none.
+static bool bn_evict_other(BnContext* bn) {
+    int pick = -1;
+    for (int i = 0; i < static_cast<int>(bn->seqs.size()); ++i) {
+        if (i == bn->seq || bn->seqs[i].tokens.empty()) continue;
+        if (pick < 0 || bn->seqs[i].last_use < bn->seqs[pick].last_use) pick = i;
+    }
+    if (pick < 0) return false;
+#ifdef BN_DEBUG_LOG
+    std::fprintf(stderr, "[%s] KV cache full: emptying slot %d (%zu tokens)\n",
+                 bnapi::kTag, bn->seqs[pick].slot, bn->seqs[pick].tokens.size());
+#endif
+    bn_empty_seq(bn, pick);
+    return true;
+}
+
+// Decodes n tokens into the current sequence at positions [pos0, pos0 + n).
+// When the KV cache has no room (llama_decode returns 1), it makes room —
+// compacting the cache first, then emptying other slots' sequences, least
+// recently used first — and tries again.
+static int bn_decode(BnContext* bn, llama_token* toks, int n, int pos0) {
+    bool compacted = false;
+    while (true) {
+        const int rc = bnapi::decode(bn, toks, n, pos0, bn->seq);
+        if (rc != 1) return rc;
+        // Drop whatever part of the batch did get in before retrying.
+        bnapi::kv_seq_rm(bn, bn->seq, pos0);
+        if (!compacted) {
+            compacted = true;
+            if (bnapi::kv_defrag(bn)) continue;
+        }
+        if (!bn_evict_other(bn)) return rc;
+    }
 }
 
 static const BnSamplingParams kBnDefaultSampling = {
@@ -149,6 +254,8 @@ static BnContext* bn_core_attach(BnContext* bn, int ctx_size) {
     }
     bn->chain   = bn_build_chain(bn, kBnDefaultSampling);
     bn->cur.resize(static_cast<size_t>(bnapi::n_vocab(bn)));
+    const int n_seq = static_cast<int>(llama_n_seq_max(bn->ctx));
+    bn->seqs.resize(static_cast<size_t>(std::max(1, std::min(n_seq, BN_MAX_SLOTS))));
     if (bnapi::kAbortInCompute) llama_set_abort_callback(bn->ctx, bn_abort_cb, bn);
     return bn;
 }
@@ -165,6 +272,69 @@ static bool bn_tokenize_all(const BnContext* bn, const char* text, bool add_spec
     if (got < 0) return false;
     out.resize(static_cast<size_t>(got));
     return true;
+}
+
+// Appends token t's text (special tokens rendered) to out. False if the token
+// renders as nothing or cannot be rendered.
+static bool bn_append_piece(const BnContext* bn, llama_token t, std::string& out) {
+    char buf[64];
+    int n = bnapi::piece(bn, t, buf, static_cast<int>(sizeof(buf)));
+    if (n < 0) {
+        std::string big(static_cast<size_t>(-n), '\0');
+        n = bnapi::piece(bn, t, &big[0], static_cast<int>(big.size()));
+        if (n <= 0) return false;
+        out.append(big.data(), static_cast<size_t>(n));
+        return true;
+    }
+    if (n == 0) return false;
+    out.append(buf, static_cast<size_t>(n));
+    return true;
+}
+
+// Extends a token-level common prefix by TEXT.
+//
+// The model often generates a token split that re-tokenizing its own text
+// does not reproduce (BPE merges "." + "\n" into ".\n", for example). The
+// next chat prompt contains that reply verbatim, yet its tokens differ from
+// the cached ones a few tokens into the reply, and everything after that
+// point would be prefilled again.
+//
+// Starting at [keep], where cached and toks still agree token for token,
+// this walks both sequences and returns the furthest point (*out_k tokens
+// of cached, *out_j tokens of toks) where both spell the same text AND both
+// end on a token boundary. The caller keeps cached[0, k) and decodes
+// toks[j, end): the text is exactly the new prompt's, the kept part is
+// either canonical or the model's own output, and the rest is the prompt's
+// canonical tokenization. *out_j never exceeds max_j.
+static void bn_text_match(const BnContext* bn, const std::vector<llama_token>& cached,
+                          const std::vector<llama_token>& toks, size_t keep, size_t max_j,
+                          size_t* out_k, size_t* out_j) {
+    *out_k = keep;
+    *out_j = keep;
+    size_t ci = keep, ti = keep, checked = 0;
+    std::string ca, ta;  // text of cached[keep, ci) and toks[keep, ti)
+    while (true) {
+        if (ca.size() == ta.size()) {
+            // Same length and every byte checked: a shared boundary.
+            if (ci > *out_k) {
+                *out_k = ci;
+                *out_j = ti;
+            }
+            if (ci >= cached.size() || ti >= max_j) return;
+            if (!bn_append_piece(bn, cached[ci++], ca)) return;
+        } else if (ca.size() < ta.size()) {
+            if (ci >= cached.size()) return;
+            if (!bn_append_piece(bn, cached[ci++], ca)) return;
+        } else {
+            if (ti >= max_j) return;
+            if (!bn_append_piece(bn, toks[ti++], ta)) return;
+        }
+        const size_t m = std::min(ca.size(), ta.size());
+        if (m > checked) {
+            if (std::memcmp(ca.data() + checked, ta.data() + checked, m - checked) != 0) return;
+            checked = m;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------
@@ -242,9 +412,22 @@ int32_t bn_token_count(const BnContext* bn, const char* text, int32_t add_bos) {
     return static_cast<int32_t>(toks.size());
 }
 
+int32_t bn_last_prompt_tokens(const BnContext* bn) {
+    return bn ? bn->last_prompt_tokens : -1;
+}
+
 int32_t bn_prompt(BnContext* bn, const char* prompt, int32_t add_bos, char** out_err) {
+    return bn_prompt_slot(bn, prompt, add_bos, 0, out_err);
+}
+
+int32_t bn_prompt_slot(BnContext* bn, const char* prompt, int32_t add_bos, int32_t slot,
+                       char** out_err) {
     if (!bn || !prompt) {
         bn_set_err(out_err, "ctx and prompt must not be NULL");
+        return -1;
+    }
+    if (slot < 0) {
+        bn_set_err(out_err, "slot must not be negative");
         return -1;
     }
 
@@ -270,39 +453,54 @@ int32_t bn_prompt(BnContext* bn, const char* prompt, int32_t add_bos, char** out
     llama_sampler_reset(bn->chain);
     if (bn->grammar) llama_sampler_reset(bn->grammar);
 
+    bn_select_slot(bn, slot);
+    std::vector<llama_token>& kv = bn_kv(bn);
+
     // Longest common prefix with what is already in the KV cache. Always
     // re-decode at least the final prompt token so fresh logits exist.
     size_t keep = 0;
     const size_t max_keep = toks.size() - 1;
-    while (keep < max_keep && keep < bn->kv_tokens.size() &&
-           bn->kv_tokens[keep] == toks[keep]) {
+    while (keep < max_keep && keep < kv.size() && kv[keep] == toks[keep]) {
         ++keep;
     }
-    if (keep < bn->kv_tokens.size()) {
-        if (!bnapi::kv_seq_rm(bn, static_cast<int>(keep))) {
+    // Then keep going by text: cached tokens that spell the same text as the
+    // prompt (see bn_text_match). `from` is where the prompt's own tokens
+    // take over; it differs from `keep` when the token splits differ.
+    size_t from = keep;
+    if (keep < kv.size() && keep < max_keep) {
+        size_t k = keep, j = keep;
+        bn_text_match(bn, kv, toks, keep, max_keep, &k, &j);
+        if (k + (toks.size() - j) < static_cast<size_t>(bn->n_ctx)) {
+            keep = k;
+            from = j;
+        }
+    }
+    if (keep < kv.size()) {
+        if (!bnapi::kv_seq_rm(bn, bn->seq, static_cast<int>(keep))) {
             bn_invalidate_kv(bn);
             keep = 0;
+            from = 0;
         }
-        bn->kv_tokens.resize(keep);
+        kv.resize(keep);
     }
     bn->last_reused = static_cast<int>(keep);
+    bn->last_prompt_tokens = static_cast<int>(keep + (toks.size() - from));
 
 #ifdef BN_DEBUG_LOG
-    std::fprintf(stderr, "[%s] bn_prompt: tokens=%zu reused=%zu\n",
-                 bnapi::kTag, toks.size(), keep);
+    std::fprintf(stderr, "[%s] bn_prompt: slot=%d seq=%d tokens=%zu reused=%zu from=%zu\n",
+                 bnapi::kTag, slot, bn->seq, toks.size(), keep, from);
 #endif
 
     // Prefill the remainder in n_batch-sized chunks (a single oversized batch
     // is rejected by llama_decode), checking the abort flag between chunks.
-    for (size_t i = keep; i < toks.size();) {
+    for (size_t i = from; i < toks.size();) {
         if (bn_aborted(bn)) {
             bn_invalidate_kv(bn);
             return BN_ABORTED;
         }
         const int n = static_cast<int>(
             std::min(static_cast<size_t>(bn->n_batch), toks.size() - i));
-        const int rc = bnapi::decode(bn, toks.data() + i, n,
-                                     static_cast<int>(bn->kv_tokens.size()));
+        const int rc = bn_decode(bn, toks.data() + i, n, static_cast<int>(kv.size()));
         if (bn_aborted(bn)) {
             bn_invalidate_kv(bn);
             return BN_ABORTED;
@@ -312,7 +510,7 @@ int32_t bn_prompt(BnContext* bn, const char* prompt, int32_t add_bos, char** out
             bn_set_err(out_err, "llama_decode failed during prompt prefill");
             return -1;
         }
-        bn->kv_tokens.insert(bn->kv_tokens.end(), toks.begin() + i, toks.begin() + i + n);
+        kv.insert(kv.end(), toks.begin() + i, toks.begin() + i + n);
         i += static_cast<size_t>(n);
     }
 
@@ -390,7 +588,8 @@ char* bn_next_token_ex(BnContext* bn, int32_t* out_done, float* out_logprob, cha
         return nullptr;
     }
     // Cancelled, or context window full: a clean stop.
-    if (bn_aborted(bn) || static_cast<int>(bn->kv_tokens.size()) >= bn->n_ctx) {
+    std::vector<llama_token>& kv = bn_kv(bn);
+    if (bn_aborted(bn) || static_cast<int>(kv.size()) >= bn->n_ctx) {
         if (out_done) *out_done = 1;
         return nullptr;
     }
@@ -417,7 +616,7 @@ char* bn_next_token_ex(BnContext* bn, int32_t* out_done, float* out_logprob, cha
     llama_sampler_accept(bn->chain, tok);
 
     llama_token t = tok;
-    const int rc = bnapi::decode(bn, &t, 1, static_cast<int>(bn->kv_tokens.size()));
+    const int rc = bn_decode(bn, &t, 1, static_cast<int>(kv.size()));
     if (bn_aborted(bn)) {
         bn_invalidate_kv(bn);
         if (out_done) *out_done = 1;
@@ -428,7 +627,7 @@ char* bn_next_token_ex(BnContext* bn, int32_t* out_done, float* out_logprob, cha
         bn_set_err(out_err, "llama_decode failed during generation step");
         return nullptr;
     }
-    bn->kv_tokens.push_back(tok);
+    kv.push_back(tok);
 
     char* result = static_cast<char*>(std::malloc(static_cast<size_t>(len) + 1));
     if (!result) {

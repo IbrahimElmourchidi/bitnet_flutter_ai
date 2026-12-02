@@ -37,6 +37,9 @@ extern char *bn_next_token_ex(void *, int32_t *, float *, char **);
 extern int32_t bn_token_count(const void *, const char *, int32_t);
 extern void bn_set_abort_flag(void *, volatile int32_t *);
 extern int32_t bn_last_prompt_reused(const void *);
+// ABI v3
+extern int32_t bn_prompt_slot(void *, const char *, int32_t, int32_t, char **);
+extern int32_t bn_last_prompt_tokens(const void *);
 
 __attribute__((used))
 const void *bitnet_force_link_refs[] = {
@@ -53,4 +56,6 @@ const void *bitnet_force_link_refs[] = {
     (const void *)&bn_token_count,
     (const void *)&bn_set_abort_flag,
     (const void *)&bn_last_prompt_reused,
+    (const void *)&bn_prompt_slot,
+    (const void *)&bn_last_prompt_tokens,
 };

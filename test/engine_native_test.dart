@@ -49,7 +49,7 @@ class _ScriptedBackend implements InferenceBackend {
   }
 
   @override
-  PromptStatus feedPrompt(String prompt, {required bool addBos}) {
+  PromptStatus feedPrompt(String prompt, {required bool addBos, int slot = 0}) {
     if (_mode == '/slowfill') {
       for (var k = 0; k < 400; k++) {
         if (_aborted) return PromptStatus.aborted;
@@ -89,6 +89,9 @@ class _ScriptedBackend implements InferenceBackend {
 
   @override
   int get lastPromptReused => 0;
+
+  @override
+  int get lastPromptTokens => 0;
 
   @override
   void free() {}

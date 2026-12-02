@@ -37,6 +37,8 @@ functions:
     - 'bn_token_count'
     - 'bn_set_abort_flag'
     - 'bn_last_prompt_reused'
+    - 'bn_prompt_slot'
+    - 'bn_last_prompt_tokens'
 
 structs:
   include:
