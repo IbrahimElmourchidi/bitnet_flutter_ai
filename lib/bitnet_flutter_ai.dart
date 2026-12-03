@@ -6,12 +6,16 @@
 ///
 /// final engine = BitNetEngine(model: BitNetCatalog.defaultModel);
 /// await engine.load(onProgress: (p) => print('${(p * 100).toInt()}%'));
-/// final session = BitNetSession(engine: engine);
+/// // The app's one chat: restored from disk, saved after every turn.
+/// final session = await BitNetSession.open(engine: engine);
+/// session.watchAppLifecycle(); // KV snapshot when the app is backgrounded
 /// await for (final text in session.chat('Explain ternary quantization')) {
 ///   stdout.write(text);
 /// }
 /// await engine.dispose();
 /// ```
+///
+/// Plain Dart programs (no Flutter) import `bitnet_core.dart` instead.
 library;
 
 export 'src/cache/model_cache.dart';
@@ -29,4 +33,8 @@ export 'src/rag/bm25.dart';
 export 'src/rag/knowledge_source.dart';
 export 'src/rag/text_chunker.dart';
 export 'src/session/bitnet_session.dart';
+export 'src/session/chat_store.dart';
+export 'src/session/chat_store_file.dart'
+    if (dart.library.js_interop) 'src/session/chat_store_web.dart';
 export 'src/session/json_shape.dart';
+export 'src/session/session_lifecycle.dart';

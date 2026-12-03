@@ -3,10 +3,8 @@ import 'dart:ffi';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show visibleForTesting;
 
-import '../cache/model_cache.dart';
-import '../device/device_inspector.dart';
 import '../diagnostics/bitnet_log.dart';
 import '../exceptions/bitnet_exception.dart';
 import '../ffi/native_library.dart';
@@ -52,6 +50,18 @@ final class _CmdCount {
   final bool addBos;
   final SendPort replyPort;
   _CmdCount(this.text, this.addBos, this.replyPort);
+}
+
+enum _SlotOp { save, load, clear }
+
+/// Saves, loads or empties one KV cache slot. Queued with the generations,
+/// so it never runs while one is decoding.
+final class _CmdSlot {
+  final _SlotOp op;
+  final int slot;
+  final String path;
+  final SendPort replyPort;
+  _CmdSlot(this.op, this.slot, this.path, this.replyPort);
 }
 
 final class _CmdCancel {
@@ -148,6 +158,8 @@ class _InferenceWorker {
         _queue = _queue.then((_) => _generate(raw));
       case _CmdCount():
         _count(raw);
+      case _CmdSlot():
+        _queue = _queue.then((_) => _slot(raw));
       case _CmdCancel():
         _cancelled.add(raw.requestId);
       case _CmdDispose():
@@ -189,6 +201,28 @@ class _InferenceWorker {
     }
     try {
       cmd.replyPort.send(_MsgCount(backend.tokenCount(cmd.text, addBos: cmd.addBos)));
+    } catch (e) {
+      cmd.replyPort.send(_MsgError(_asBitNet(e)));
+    }
+  }
+
+  void _slot(_CmdSlot cmd) {
+    final backend = _backend;
+    if (backend == null || _disposed) {
+      cmd.replyPort.send(_MsgError(const BitNetNotLoadedException()));
+      return;
+    }
+    try {
+      var n = 0;
+      switch (cmd.op) {
+        case _SlotOp.save:
+          n = backend.saveSlot(cmd.slot, cmd.path);
+        case _SlotOp.load:
+          n = backend.loadSlot(cmd.slot, cmd.path);
+        case _SlotOp.clear:
+          backend.clearSlot(cmd.slot);
+      }
+      cmd.replyPort.send(_MsgCount(n));
     } catch (e) {
       cmd.replyPort.send(_MsgError(_asBitNet(e)));
     }
@@ -272,6 +306,10 @@ class _InferenceWorker {
 typedef ModelPathResolver = Future<String> Function(
     BitNetModelInfo model, void Function(double progress) onProgress);
 
+/// Checks that the device can run [model] before it is downloaded; throws
+/// (e.g. `BitNetUnsupportedDeviceException`) when it cannot.
+typedef DeviceCheck = Future<void> Function(BitNetModelInfo model);
+
 class _Request {
   final int id;
   final String prompt;
@@ -307,13 +345,25 @@ class NativeEngine implements BitNetEngine {
 
   final InferenceBackendFactory _backendFactory;
   final ModelPathResolver _resolveModelPath;
-  final bool _checkRam;
+  final DeviceCheck? _checkDevice;
 
-  /// Production engine: real native library, RAM gate, [ModelCache] download.
-  NativeEngine(this.model)
+  /// Engine over the real native library. [resolveModelPath] finds (or
+  /// downloads) the GGUF; [checkDevice] runs before it, e.g. a RAM gate.
+  /// `BitNetEngine(model: ...)` builds one with the platform's defaults.
+  NativeEngine(
+    this.model, {
+    required ModelPathResolver resolveModelPath,
+    DeviceCheck? checkDevice,
+  })  : _backendFactory = NativeLibrary.factory,
+        _resolveModelPath = resolveModelPath, // ignore: prefer_initializing_formals
+        _checkDevice = checkDevice; // ignore: prefer_initializing_formals
+
+  /// Engine for a GGUF already on disk at [path] (no download, no device
+  /// check). Used by command-line tools and host tests.
+  NativeEngine.fromFile(this.model, String path)
       : _backendFactory = NativeLibrary.factory,
-        _resolveModelPath = _defaultResolve,
-        _checkRam = true;
+        _resolveModelPath = ((_, _) async => path),
+        _checkDevice = null;
 
   /// Engine over a custom [InferenceBackend] (for tests). [backendFactory]
   /// must be a top-level or static function (it is sent to the isolate).
@@ -324,11 +374,7 @@ class NativeEngine implements BitNetEngine {
     ModelPathResolver? resolveModelPath,
   })  : _backendFactory = backendFactory, // ignore: prefer_initializing_formals
         _resolveModelPath = resolveModelPath ?? ((_, _) async => '/fake'),
-        _checkRam = false;
-
-  static Future<String> _defaultResolve(
-          BitNetModelInfo model, void Function(double) onProgress) =>
-      ModelCache.ensureModel(model, onProgress: onProgress);
+        _checkDevice = null;
 
   Isolate? _isolate;
   SendPort? _workerPort;
@@ -367,13 +413,9 @@ class NativeEngine implements BitNetEngine {
     }
 
     // 1. Gate on the SELECTED model's RAM floor before a >1 GB download.
-    if (_checkRam) {
-      final ram = await DeviceInspector.instance.totalPhysicalRamBytes();
-      if (ram < model.minimumRamBytes) {
-        throw BitNetUnsupportedDeviceException(ram,
-            requiredRamBytes: model.minimumRamBytes,
-            modelName: model.displayName);
-      }
+    final check = _checkDevice;
+    if (check != null) {
+      await check(model);
       checkNotDisposed();
     }
 
@@ -564,6 +606,51 @@ class NativeEngine implements BitNetEngine {
     }
   }
 
+  // -------------------------------------------------------- cache files
+
+  @override
+  bool get supportsCacheFiles => true;
+
+  @override
+  Future<int> saveCache(int slot, String path) =>
+      _slotOp(_SlotOp.save, slot, path);
+
+  @override
+  Future<int> loadCache(int slot, String path) =>
+      _slotOp(_SlotOp.load, slot, path);
+
+  @override
+  Future<void> clearCache(int slot) => _slotOp(_SlotOp.clear, slot, '');
+
+  /// Runs a slot operation in turn with the queued generations, so it sees
+  /// the cache a finished generation left (never one being written).
+  Future<int> _slotOp(_SlotOp op, int slot, String path) {
+    if (!_loaded) return Future.error(const BitNetNotLoadedException());
+    final done = Completer<int>();
+    _tail = _tail.then((_) async {
+      final port = _workerPort;
+      if (!_loaded || port == null) {
+        done.completeError(const BitNetNotLoadedException());
+        return;
+      }
+      final reply = ReceivePort();
+      try {
+        port.send(_CmdSlot(op, slot, path, reply.sendPort));
+        final m = await reply.first;
+        if (m is _MsgError) {
+          done.completeError(m.error);
+        } else {
+          done.complete((m as _MsgCount).count);
+        }
+      } catch (e) {
+        if (!done.isCompleted) done.completeError(_asBitNet(e));
+      } finally {
+        reply.close();
+      }
+    });
+    return done.future;
+  }
+
   // ------------------------------------------------------------- dispose
 
   @override
@@ -614,5 +701,3 @@ class NativeEngine implements BitNetEngine {
   }
 }
 
-/// Factory resolved by the conditional import in `bitnet_engine.dart`.
-BitNetEngine createEngine({required BitNetModelInfo model}) => NativeEngine(model);

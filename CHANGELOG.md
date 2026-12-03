@@ -7,7 +7,72 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ---
 
-## Unreleased
+## 0.4.0-beta.1 — Unreleased
+
+### Long-running, persistent chat
+
+A `BitNetSession` is now one conversation that survives app restarts and
+model switches.
+
+Measured on Linux with BitNet 2B-4T: a chat of 8 turns (502 tokens) was saved,
+the engine disposed and a new one loaded. The first reply then started after
+**0.37 s with the KV snapshot and 9.0 s without**. The snapshot is 77 KB per
+token (38.6 MB here) and is written in under 50 ms.
+
+Added:
+
+- **Persistence.** `toJson()` / `BitNetSession.fromJson()` cover the transcript,
+  window, facts and system prompt. Past replies are kept exactly as generated,
+  so the restored prompt is identical.
+  - `BitNetSession.open()` restores the app's chat from a `ChatStore` and
+    saves every change back (`autoSave`).
+  - Stores: `FileChatStore` (native), `LocalStorageChatStore` (web),
+    `MemoryChatStore`, and `ChatStore.platformDefault()`. The default store
+    keeps the KV snapshot out of device backups (Android no-backup files,
+    iOS `NSURLIsExcludedFromBackupKey`).
+- **KV snapshots.** `saveSnapshot()` / `restoreSnapshot()` / `persist()`
+  write the chat's KV cache to the store only when asked. Lifecycle helpers
+  ask for you: `watchAppLifecycle()` and `handleAppLifecycle(state)`.
+  A snapshot is only loaded for the model file that wrote it.
+- **Engine switching.** `attachEngine()` / `detachEngine()` keep the
+  conversation. It is rendered in the new model's template and re-fitted to
+  its context.
+- **Conversation API.**
+  - `transcript` holds every message with its time, for the UI. It is never
+    compacted.
+  - `clear({keepFacts})`, `undoLastExchange()`, `regenerate()` and `compact()`.
+  - `facts`, `addFact()` and `removeFact()`.
+  - `contextUsage`.
+- **Token-based compaction.** When the prompt would not leave room for the
+  reply, old exchanges are dropped in one block until it is at most
+  `compactToFraction` (0.5) of the budget, instead of a few at a time.
+- **`BitNetEngine`**: `supportsCacheFiles`, `saveCache()`, `loadCache()` and
+  `clearCache()`.
+- **`bitnet_core.dart`**: the engine, sessions and catalog without Flutter,
+  for plain Dart programs. `BitNetEngine(model:)` in plain Dart reads a GGUF
+  already on disk (`BITNET_MODEL_DIR`).
+- **Command-line chat** (`bin/bitnet_chat.dart`, `tool/chat_cli.sh`): a
+  persistent terminal chat for testing.
+
+Changed (breaking):
+
+- `BitNetSession.engine` and `model` are nullable, because an engine can be
+  detached. `chat`, `extract`, `summarize` and `assist` throw
+  `BitNetNotLoadedException` when no loaded engine is attached.
+- New defaults: `maxHistoryTurns` 12 → **40**, `summarizeDroppedTurns`
+  false → **true**, and up to **24** facts (was 12, now `maxFacts`).
+- `clearHistory()` is deprecated. Use `clear()`, which also empties the
+  transcript, the KV cache and the store.
+- `BitNetEngine` has four new members. Custom implementations must add them.
+- Native C ABI **v4** adds `bn_slot_save`, `bn_slot_load` and
+  `bn_slot_clear`. Every native library must be rebuilt. Android, Linux and
+  Web are rebuilt in this release.
+- **iOS is not rebuilt.** The bundled xcframeworks predate ABI v2, so iOS
+  cannot load a model until they are rebuilt on a Mac. See
+  [ios/WORK_LEFT.md](ios/WORK_LEFT.md) for the steps and the device checks
+  still to do.
+
+### Chat history re-prefill fixes (ABI v3)
 
 Chat turns no longer process the whole conversation again. Measured on Linux
 with BitNet 2B-4T (greedy, 48-token replies, a 10-turn chat, a second chat on
@@ -19,9 +84,7 @@ the same engine, then the first chat again), tokens processed per turn:
 | 7–10 (history at the 12-entry cap) | 289–306 every turn | 14–15; 173–182 once per dropped block |
 | First chat again, after the second chat | 305 | 14 |
 
-Requires the **bn C ABI v3** native libraries. Android (`jniLibs/`), Linux
-and Web are rebuilt in this release; the **iOS xcframeworks must be rebuilt
-on a Mac** (`tool/build_ios.sh`, `tool/build_ios_prism.sh`).
+These changes introduced the bn C ABI v3, which ABI v4 (above) builds on.
 
 ### Fixed
 

@@ -317,6 +317,22 @@ class WebEngine implements BitNetEngine {
     _active?.cancelled = true;
   }
 
+  // The browser has no file system to keep a KV cache in.
+  @override
+  bool get supportsCacheFiles => false;
+
+  @override
+  Future<int> saveCache(int slot, String path) async => -1;
+
+  @override
+  Future<int> loadCache(int slot, String path) async => -1;
+
+  /// No-op: the WASM module keeps a slot's cache until a prompt replaces it.
+  /// A stale cache is harmless (a prompt reuses only the prefix it matches
+  /// exactly); it is just memory held a little longer.
+  @override
+  Future<void> clearCache(int slot) async {}
+
   @override
   Future<void> dispose() async {
     _loaded = false;

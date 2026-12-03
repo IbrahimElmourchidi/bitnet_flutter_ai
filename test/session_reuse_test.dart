@@ -65,15 +65,20 @@ void main() {
           '${reply.replaceAll('\n', ' ').substring(0, reply.length.clamp(0, 50))}');
     }
 
+    // The 0.3 defaults, so the measurements stay comparable.
     final a = BitNetSession(
         engine: engine,
-        systemPrompt: 'You are a friendly finance assistant. Answer briefly.');
+        systemPrompt: 'You are a friendly finance assistant. Answer briefly.',
+        maxHistoryTurns: 12,
+        summarizeDroppedTurns: false);
     for (var i = 0; i < _questions.length; i++) {
       await turn(a, 'A t${(i + 1).toString().padLeft(2)}', _questions[i]);
     }
     // A second session on the same engine, then back to A.
     final b = BitNetSession(
-        engine: engine, systemPrompt: 'You are a cooking helper. Answer briefly.');
+        engine: engine,
+        systemPrompt: 'You are a cooking helper. Answer briefly.',
+        summarizeDroppedTurns: false);
     await turn(b, 'B t01', 'How do I boil an egg?');
     await turn(a, 'A t11', 'Thanks. Any last advice?');
     await engine.dispose();
@@ -204,7 +209,8 @@ void main() {
         BitNetSession(
             engine: engine,
             systemPrompt: 'You help with $topic. Answer briefly.',
-            maxHistoryTurns: 100),
+            maxHistoryTurns: 100,
+            summarizeDroppedTurns: false),
     ];
     const opts = GenerationOptions(maxNewTokens: 40, temperature: 0);
     var evictions = 0;

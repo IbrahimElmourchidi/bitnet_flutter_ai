@@ -49,7 +49,12 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  /// The app's one chat. Opened at startup from disk (saved after every
+  /// turn) and kept across model switches: only its engine changes.
   BitNetSession? _session;
+
+  /// Saves the chat and its KV snapshot when the app is backgrounded.
+  BitNetLifecycleWatch? _lifecycle;
   BitNetRag? _rag;
   DeviceProfile? _profile;
   DeviceHealth? _health;
@@ -71,9 +76,20 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _openSession();
     _profileDevice();
     _refreshHealth();
     _refreshCacheStatus();
+  }
+
+  Future<void> _openSession() async {
+    final session = await BitNetSession.open(
+      systemPrompt:
+          'You are a helpful, concise assistant running fully on-device.',
+    );
+    if (!mounted) return;
+    _lifecycle = session.watchAppLifecycle();
+    setState(() => _session = session);
   }
 
   /// Live memory / thermal / power snapshot (direct native interop — no
@@ -102,20 +118,22 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadEngine() async {
-    // Tear down any previously loaded model first: its engine owns a native
-    // context + inference isolate that must be released before loading another
-    // (two full models won't fit in RAM, and the old _session would keep
-    // serving the other tabs otherwise).
-    final previous = _session;
+    final session = _session;
+    if (session == null) return; // still opening (a moment at startup)
+    // Release the previous model first: its engine owns a native context +
+    // inference isolate (two full models won't fit in RAM). Its KV snapshot
+    // is saved, so switching back later does not re-read the chat. The
+    // conversation itself stays in the session.
     setState(() {
       _state = _LoadState.loading;
       _errorMsg = null;
       _progress = 0;
-      _session = null;
       _rag = null;
       _loadedModel = null;
     });
-    await previous?.engine.dispose();
+    await session.saveSnapshot();
+    final previous = await session.detachEngine();
+    await previous?.dispose();
 
     final target = _selectedModel;
     final engine = BitNetEngine(model: target);
@@ -126,11 +144,9 @@ class _HomePageState extends State<HomePage> {
         if (!mounted) return;
         setState(() => _progress = p);
       });
-      final session = BitNetSession(
-        engine: engine,
-        systemPrompt:
-            'You are a helpful, concise assistant running fully on-device.',
-      );
+      // Continues the same chat on this model (and restores its KV snapshot
+      // when one was saved for it).
+      await session.attachEngine(engine);
       final rag = BitNetRag(
         session: session,
         source: AssetKnowledgeSource(
@@ -140,12 +156,12 @@ class _HomePageState extends State<HomePage> {
       await rag.warmUp();
       if (!mounted) {
         // Widget went away while the model was loading — nothing will ever
-        // dispose this session, so release the native context here.
+        // dispose this engine, so release the native context here.
+        await session.detachEngine();
         await engine.dispose();
         return;
       }
       setState(() {
-        _session = session;
         _rag = rag;
         _loadedModel = target;
         _state = _LoadState.ready;
@@ -155,6 +171,7 @@ class _HomePageState extends State<HomePage> {
     } catch (e) {
       // Catches everything, not just BitNetException, so a stray error can
       // never strand the UI on "Loading" with no message and no way to retry.
+      await session.detachEngine();
       await engine.dispose();
       if (!mounted) return;
       setState(() {
@@ -166,11 +183,22 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    // Fire-and-forget: dispose() is synchronous, but the session teardown must
-    // still run so the native context (and its ~1 GB of weights) is freed.
-    _session?.engine.dispose();
+    // Fire-and-forget: dispose() is synchronous, but the chat must still be
+    // saved and the native context (~1 GB of weights) freed.
+    _lifecycle?.dispose();
+    final session = _session;
+    if (session != null) {
+      session
+          .persist()
+          .then((_) => session.detachEngine())
+          .then((engine) => engine?.dispose());
+    }
     super.dispose();
   }
+
+  /// The session, once a model is loaded into it.
+  BitNetSession? get _readySession =>
+      _state == _LoadState.ready ? _session : null;
 
   @override
   Widget build(BuildContext context) {
@@ -209,9 +237,9 @@ class _HomePageState extends State<HomePage> {
             errorMsg: _errorMsg,
             onLoad: _loadEngine,
           ),
-          _ChatTab(session: _session),
-          _ExtractTab(session: _session),
-          _SummariseTab(session: _session),
+          _ChatTab(session: _session, ready: _state == _LoadState.ready),
+          _ExtractTab(session: _readySession),
+          _SummariseTab(session: _readySession),
           _RagTab(rag: _rag),
           const _LogsTab(),
         ]),
@@ -403,8 +431,12 @@ String _yesNo(bool? v) => v == null ? 'unknown' : (v ? 'yes' : 'no');
 // ---------------------------------------------------------------------------
 
 class _ChatTab extends StatefulWidget {
+  /// The app's chat (null while it is being opened at startup).
   final BitNetSession? session;
-  const _ChatTab({required this.session});
+
+  /// Whether a model is loaded, so messages can be sent.
+  final bool ready;
+  const _ChatTab({required this.session, required this.ready});
 
   @override
   State<_ChatTab> createState() => _ChatTabState();
@@ -414,18 +446,21 @@ class _ChatTabState extends State<_ChatTab>
     with AutomaticKeepAliveClientMixin {
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
-  final List<({String role, String body})> _ui = [];
+
+  /// The message being answered. The session adds it to its transcript only
+  /// once the turn starts, so it is shown from here until the reply is done.
+  String? _pending;
 
   /// Live reply text. Held in a [ValueNotifier] rather than in State because a
   /// `setState` per token rebuilt every bubble in the list — on the same CPU
   /// that is busy decoding the model.
   final _streaming = ValueNotifier<String>('');
   StreamSubscription<String>? _sub;
-  bool _busy = false;
+  String? _error;
 
-  /// TabBarView only keeps adjacent pages alive, so without this the whole
-  /// transcript is thrown away as soon as the user visits a non-neighbouring
-  /// tab and comes back.
+  bool get _busy => _pending != null;
+
+  /// TabBarView only keeps adjacent pages alive; keep the scroll position.
   @override
   bool get wantKeepAlive => true;
 
@@ -447,57 +482,137 @@ class _ChatTabState extends State<_ChatTab>
     pos.jumpTo(pos.maxScrollExtent);
   }
 
-  Future<void> _send() async {
+  void _send() => _run(_ctrl.text.trim(), (s, msg) => s.chat(msg));
+
+  /// Asks the last message again. (Same as `session.regenerate()`, done in
+  /// two steps so the old reply leaves the screen before the new one streams.)
+  Future<void> _retry() async {
+    final s = widget.session;
+    if (s == null || _busy) return;
+    final last = await s.undoLastExchange();
+    if (last != null) _run(last, (s, msg) => s.chat(msg));
+  }
+
+  void _run(String msg,
+      Stream<String> Function(BitNetSession s, String msg) start) {
     final session = widget.session;
-    if (session == null || _busy) return;
-    final msg = _ctrl.text.trim();
-    if (msg.isEmpty) return;
+    if (session == null || !widget.ready || _busy || msg.isEmpty) return;
     _ctrl.clear();
     _streaming.value = '';
     setState(() {
-      _ui.add((role: 'user', body: msg));
-      _busy = true;
+      _pending = msg;
+      _error = null;
     });
 
-    void finish(String body) {
+    void finish([Object? error]) {
       _sub = null;
       _streaming.value = '';
       if (!mounted) return;
       setState(() {
-        _ui.add((role: 'assistant', body: body));
-        _busy = false;
+        _pending = null;
+        _error = error?.toString();
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followStream());
     }
 
     try {
-      _sub = session.chat(msg).listen(
+      _sub = start(session, msg).listen(
         (piece) {
           _streaming.value += piece;
           WidgetsBinding.instance.addPostFrameCallback((_) => _followStream());
         },
-        onDone: () => finish(_streaming.value),
-        onError: (Object e) => finish('Error: $e'),
+        onDone: finish,
+        onError: finish,
       );
     } catch (e) {
-      // chat() rejects synchronously when the engine is busy — the Summarise
-      // and Ask tabs drive the same session, so this is reachable without
-      // touching this tab twice.
-      finish('Error: $e');
+      finish(e);
     }
+  }
+
+  Future<void> _clear() async {
+    final session = widget.session;
+    if (session == null || _busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear the chat?'),
+        content: const Text(
+            'Deletes the conversation and what the model remembered about '
+            'you, on this device.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Clear')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await session.clear();
+    if (mounted) setState(() => _error = null);
+  }
+
+  Future<void> _undo() async {
+    await widget.session?.undoLastExchange();
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context); // required by AutomaticKeepAliveClientMixin
-    if (widget.session == null) return const _NotReady();
+    final session = widget.session;
+    if (session == null) return const _NotReady();
+    final messages = session.transcript;
+    final usage = session.contextUsage;
+    final extra = (_pending != null ? 2 : 0) + (_error != null ? 1 : 0);
     return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              '${messages.length} messages · ${session.facts.length} facts'
+              '${usage == null ? '' : ' · context ${(usage.fraction * 100).round()}%'}'
+              '${widget.ready ? '' : ' · load a model to chat'}',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          IconButton(
+            onPressed: _busy || messages.isEmpty || !widget.ready ? null : _retry,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Regenerate the last reply',
+          ),
+          IconButton(
+            onPressed: _busy || messages.isEmpty ? null : _undo,
+            icon: const Icon(Icons.undo),
+            tooltip: 'Remove the last exchange',
+          ),
+          IconButton(
+            onPressed: _busy || messages.isEmpty ? null : _clear,
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Clear the chat',
+          ),
+        ]),
+      ),
       Expanded(
         child: ListView.builder(
           controller: _scroll,
           padding: const EdgeInsets.all(12),
-          itemCount: _ui.length + (_busy ? 1 : 0),
+          itemCount: messages.length + extra,
           itemBuilder: (ctx, i) {
-            if (i == _ui.length) {
+            if (i < messages.length) {
+              final m = messages[i];
+              return _Bubble(
+                  role: m.role == ChatRole.user ? 'user' : 'assistant',
+                  body: m.text);
+            }
+            final k = i - messages.length;
+            if (_pending != null && k == 0) {
+              return _Bubble(role: 'user', body: _pending!);
+            }
+            if (_pending != null && k == 1) {
               // Only this bubble rebuilds per token.
               return ValueListenableBuilder<String>(
                 valueListenable: _streaming,
@@ -505,7 +620,7 @@ class _ChatTabState extends State<_ChatTab>
                     _Bubble(role: 'assistant', body: text),
               );
             }
-            return _Bubble(role: _ui[i].role, body: _ui[i].body);
+            return _Bubble(role: 'assistant', body: 'Error: $_error');
           },
         ),
       ),
@@ -516,10 +631,10 @@ class _ChatTabState extends State<_ChatTab>
             Expanded(
               child: TextField(
                 controller: _ctrl,
-                enabled: !_busy,
-                decoration: const InputDecoration(
-                  hintText: 'Message…',
-                  border: OutlineInputBorder(),
+                enabled: !_busy && widget.ready,
+                decoration: InputDecoration(
+                  hintText: widget.ready ? 'Message…' : 'Load a model first',
+                  border: const OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _send(),
               ),
@@ -533,7 +648,7 @@ class _ChatTabState extends State<_ChatTab>
               )
             else
               IconButton.filled(
-                onPressed: _send,
+                onPressed: widget.ready ? _send : null,
                 icon: const Icon(Icons.send),
               ),
           ]),

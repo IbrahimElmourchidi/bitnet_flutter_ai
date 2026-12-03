@@ -93,6 +93,23 @@ class _ScriptedBackend implements InferenceBackend {
   @override
   int get lastPromptTokens => 0;
 
+  // Slot files: a save reports how many tokens the last generation had
+  // produced when it ran, so a save that slipped into a running generation
+  // shows up as a count below 8.
+  @override
+  int saveSlot(int slot, String path) {
+    if (path == '/bad') {
+      throw const BitNetInferenceException(message: 'scripted save failure');
+    }
+    return _i;
+  }
+
+  @override
+  int loadSlot(int slot, String path) => slot * 100 + path.length;
+
+  @override
+  void clearSlot(int slot) => _i = 0;
+
   @override
   void free() {}
 }
@@ -201,6 +218,27 @@ void main() {
       // ...and the next generation is unaffected.
       expect(await e.generate('h').join(), _expected('h'));
       await e.dispose();
+    });
+
+    test('cache files wait for the running generation and report errors',
+        () async {
+      final e = _engine('/ok');
+      await e.load();
+      expect(e.supportsCacheFiles, isTrue);
+      final gen = e.generate('p').join();
+      // Asked while 'p' is generating: runs only after its 8 tokens.
+      expect(await e.saveCache(1, '/kv'), 8);
+      expect(await gen, _expected('p'));
+      expect(await e.loadCache(2, '/kv'), 203);
+      await e.clearCache(1);
+      expect(await e.saveCache(1, '/kv'), 0);
+      await expectLater(
+          e.saveCache(1, '/bad'), throwsA(isA<BitNetInferenceException>()));
+      // The queue keeps working after a failed cache operation.
+      expect(await e.generate('q').join(), _expected('q'));
+      await e.dispose();
+      await expectLater(
+          e.saveCache(1, '/kv'), throwsA(isA<BitNetNotLoadedException>()));
     });
 
     test('concurrent load() calls share one load', () async {

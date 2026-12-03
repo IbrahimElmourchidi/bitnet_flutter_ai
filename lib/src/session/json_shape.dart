@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 
 import '../engine/generation_options.dart';
 import '../exceptions/bitnet_exception.dart';

@@ -394,6 +394,91 @@ class BitNetBindings {
         )
       >();
 
+  /// Empties [slot]'s KV cache. No-op for a slot that holds nothing.
+  void bn_slot_clear(ffi.Pointer<BnContext> ctx, int slot) {
+    return _bn_slot_clear(ctx, slot);
+  }
+
+  late final _bn_slot_clearPtr =
+      _lookup<
+        ffi.NativeFunction<ffi.Void Function(ffi.Pointer<BnContext>, ffi.Int32)>
+      >('bn_slot_clear');
+  late final _bn_slot_clear = _bn_slot_clearPtr
+      .asFunction<void Function(ffi.Pointer<BnContext>, int)>();
+
+  /// Replaces [slot]'s KV cache with the one bn_slot_save wrote to [path]. The
+  /// next bn_prompt_slot for [slot] reuses it like any cached prefix.
+  ///
+  /// @return the number of tokens restored, or -1 on error (the slot is then
+  /// left empty and the next prompt prefills in full).
+  int bn_slot_load(
+    ffi.Pointer<BnContext> ctx,
+    int slot,
+    ffi.Pointer<ffi.Char> path,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_err,
+  ) {
+    return _bn_slot_load(ctx, slot, path, out_err);
+  }
+
+  late final _bn_slot_loadPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<BnContext>,
+            ffi.Int32,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('bn_slot_load');
+  late final _bn_slot_load = _bn_slot_loadPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<BnContext>,
+          int,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Writes [slot]'s KV cache, and the tokens it holds, to the file at [path]
+  /// (llama.cpp sequence-state format; overwritten if it exists).
+  ///
+  /// The file is only valid for the same model file, backend and ABI version:
+  /// the caller must record and check that itself.
+  ///
+  /// @return the number of tokens saved; 0 when the slot holds nothing (no file
+  /// is written); -1 on error (see out_err).
+  int bn_slot_save(
+    ffi.Pointer<BnContext> ctx,
+    int slot,
+    ffi.Pointer<ffi.Char> path,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_err,
+  ) {
+    return _bn_slot_save(ctx, slot, path, out_err);
+  }
+
+  late final _bn_slot_savePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<BnContext>,
+            ffi.Int32,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('bn_slot_save');
+  late final _bn_slot_save = _bn_slot_savePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<BnContext>,
+          int,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   /// Number of tokens [text] tokenizes to (special markers parsed), including a
   /// BOS when add_bos != 0. Returns -1 on error.
   int bn_token_count(

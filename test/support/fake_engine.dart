@@ -91,6 +91,43 @@ class FakeEngine implements BitNetEngine {
   @override
   Future<void> cancelGeneration() async => _cancel = true;
 
+  // ------------------------------------------------------------ cache files
+
+  @override
+  bool supportsCacheFiles = true;
+
+  /// "Files" saveCache wrote: path -> tokens saved.
+  final Map<String, int> cacheFiles = {};
+
+  /// Cache operations in call order, e.g. `save 3 /p`, `load 3 /p`, `clear 3`.
+  final List<String> cacheOps = [];
+
+  /// Makes loadCache fail (a file the native layer rejects).
+  bool failLoad = false;
+
+  @override
+  Future<int> saveCache(int slot, String path) async {
+    if (!supportsCacheFiles) return -1;
+    cacheOps.add('save $slot $path');
+    final n = tokenCounter(lastPrompt ?? '');
+    cacheFiles[path] = n;
+    return n;
+  }
+
+  @override
+  Future<int> loadCache(int slot, String path) async {
+    if (!supportsCacheFiles) return -1;
+    cacheOps.add('load $slot $path');
+    final n = cacheFiles[path];
+    if (failLoad || n == null) {
+      throw const BitNetInferenceException(message: 'bn_slot_load failed');
+    }
+    return n;
+  }
+
+  @override
+  Future<void> clearCache(int slot) async => cacheOps.add('clear $slot');
+
   @override
   Future<void> dispose() async => _loaded = false;
 }

@@ -168,12 +168,29 @@ void main() {
       final big = 'x' * 1500;
       await session.chat('$big 1').toList();
       await session.chat('$big 2').toList();
-      // Third turn: all three messages (~4500 tokens) cannot fit.
+      // Third turn: all three messages (~4500 tokens) cannot fit. Old
+      // exchanges are dropped in one block until the prompt is at most half
+      // the budget (compactToFraction), so only the new message is left.
       await session.chat('$big 3').toList();
       expect(engine.lastPrompt!.length, lessThanOrEqualTo(3584));
-      expect(session.history.first.role, ChatRole.user);
+      expect(session.history.map((t) => t.role),
+          [ChatRole.user, ChatRole.assistant]);
+      expect(session.history.first.content, endsWith(' 3'));
+      // The transcript keeps everything.
+      expect(session.transcript, hasLength(6));
+    });
+
+    test('compactToFraction sets how much of the window survives', () async {
+      final engine = FakeEngine(reply: 'ok', tokenCounter: (t) => t.length);
+      final session = BitNetSession(engine: engine, compactToFraction: 0.95);
+      final big = 'x' * 1500;
+      await session.chat('$big 1').toList();
+      await session.chat('$big 2').toList();
+      await session.chat('$big 3').toList();
+      // 95% of 3584 holds two of the messages: only the oldest exchange goes.
       expect(session.history.first.content, endsWith(' 2'));
-      expect(session.history.last.role, ChatRole.assistant);
+      expect(session.contextUsage!.budget, 3584);
+      expect(session.contextUsage!.promptTokens, lessThanOrEqualTo(3584));
     });
 
     test('a single message larger than the context is a typed error',

@@ -184,7 +184,8 @@ void main() {
 
     test('without summarizeDroppedTurns nothing extra is generated', () async {
       final engine = FakeEngine(tokens: ['ok']);
-      final session = BitNetSession(engine: engine, maxHistoryTurns: 4);
+      final session = BitNetSession(
+          engine: engine, maxHistoryTurns: 4, summarizeDroppedTurns: false);
       for (var i = 0; i < 6; i++) {
         await session.chat('turn $i').toList();
       }

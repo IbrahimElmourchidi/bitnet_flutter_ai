@@ -39,6 +39,19 @@ abstract interface class InferenceBackend {
   /// Tokens the last [feedPrompt] occupied in the KV cache (reused + new).
   int get lastPromptTokens;
 
+  /// Writes cache [slot]'s KV cache to the file at [path]. Returns the
+  /// number of tokens saved (0 when the slot is empty: no file is written).
+  /// Throws `BitNetInferenceException`.
+  int saveSlot(int slot, String path);
+
+  /// Replaces cache [slot]'s KV cache with the file [saveSlot] wrote. Returns
+  /// the number of tokens restored. Throws `BitNetInferenceException` (the
+  /// slot is then empty).
+  int loadSlot(int slot, String path);
+
+  /// Empties cache [slot].
+  void clearSlot(int slot);
+
   /// Frees the context. Safe to call more than once.
   void free();
 }

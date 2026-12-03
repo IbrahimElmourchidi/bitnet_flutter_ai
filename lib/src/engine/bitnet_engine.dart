@@ -1,14 +1,21 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-// Guard on dart.library.js_interop, NOT dart.library.html: `dart:html` does not
-// exist under dart2wasm, so an html-based guard selects engine_native.dart for
-// `flutter build web --wasm` and the build dies with "'dart:ffi' can't be
-// imported when compiling to Wasm". `dart:js_interop` is the only library
-// present on both dart2js and dart2wasm and absent on the VM, so it is the one
-// correct discriminator for "is this a web target".
-import 'engine_native.dart'
-    if (dart.library.js_interop) 'engine_web.dart';
+// Picks the `createEngine` behind `BitNetEngine(model: ...)`:
+//  * web: the WASM engine. Guard on dart.library.js_interop, NOT
+//    dart.library.html: `dart:html` does not exist under dart2wasm, so an
+//    html-based guard selects the native engine for `flutter build web --wasm`
+//    and the build dies with "'dart:ffi' can't be imported when compiling to
+//    Wasm". `dart:js_interop` is the only library present on both dart2js and
+//    dart2wasm and absent on the VM. It must come first: Flutter web also has
+//    dart:ui.
+//  * Flutter on a native platform (dart:ui present): the native engine with
+//    the app's model cache and RAM check.
+//  * plain Dart (a CLI, no dart:ui): the native engine reading a GGUF that is
+//    already on disk. Nothing on this path imports Flutter.
+import 'engine_factory_dart.dart'
+    if (dart.library.js_interop) 'engine_web.dart'
+    if (dart.library.ui) 'engine_factory_flutter.dart';
 
 import '../exceptions/bitnet_exception.dart';
 import '../model/bitnet_model_info.dart';
@@ -259,6 +266,29 @@ abstract interface class BitNetEngine {
   /// native). Its stream completes normally with the text produced so far.
   /// Queued generations are not affected. No-op when idle.
   Future<void> cancelGeneration();
+
+  /// Whether [saveCache] / [loadCache] work here (native platforms; not the
+  /// web, which has no file system to write a cache file to).
+  bool get supportsCacheFiles;
+
+  /// Writes the KV cache of [slot] (see [GenerationOptions.cacheSlot]) to the
+  /// file at [path], once the generations queued before it have finished.
+  /// Returns the number of tokens saved: 0 when the slot holds nothing (no
+  /// file is written), -1 when [supportsCacheFiles] is false.
+  ///
+  /// The file only fits this exact model file and native library version;
+  /// recording and checking that is the caller's job (`BitNetSession` does).
+  Future<int> saveCache(int slot, String path);
+
+  /// Replaces the KV cache of [slot] with a file [saveCache] wrote, so the
+  /// next prompt for that slot reuses it instead of prefilling it. Returns
+  /// the number of tokens restored, or -1 when [supportsCacheFiles] is false.
+  /// Throws `BitNetInferenceException` when the file cannot be used (the slot
+  /// is then empty).
+  Future<int> loadCache(int slot, String path);
+
+  /// Empties the KV cache of [slot], after the queued generations.
+  Future<void> clearCache(int slot);
 
   /// Frees the model and the inference isolate / WASM context.
   Future<void> dispose();

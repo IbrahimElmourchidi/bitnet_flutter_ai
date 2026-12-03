@@ -1,5 +1,5 @@
 /**
- * bn_core.inc — backend-independent implementation of the bn_* C ABI (v3).
+ * bn_core.inc — backend-independent implementation of the bn_* C ABI (v4).
  *
  * Included (not compiled on its own) by bitnet_bridge.cc and prism_bridge.cc.
  * The two llama.cpp generations they target differ only in a handful of calls
@@ -645,6 +645,102 @@ char* bn_next_token(BnContext* bn, int32_t* out_done, char** out_err) {
 
 int32_t bn_context_size(const BnContext* bn) {
     return bn ? static_cast<int32_t>(bn->n_ctx) : -1;
+}
+
+/* ------------------------------------------------------------------
+ * ABI v4 — saving and restoring a slot's KV cache
+ * ------------------------------------------------------------------ */
+
+// Index of the sequence [slot] uses, or -1.
+static int bn_find_slot(const BnContext* bn, int32_t slot) {
+    for (int i = 0; i < static_cast<int>(bn->seqs.size()); ++i) {
+        if (bn->seqs[i].slot == slot) return i;
+    }
+    return -1;
+}
+
+int32_t bn_slot_save(BnContext* bn, int32_t slot, const char* path, char** out_err) {
+    if (!bn || !path) {
+        bn_set_err(out_err, "ctx and path must not be NULL");
+        return -1;
+    }
+    if (slot < 0) {
+        bn_set_err(out_err, "slot must not be negative");
+        return -1;
+    }
+    const int i = bn_find_slot(bn, slot);
+    if (i < 0 || bn->seqs[i].tokens.empty()) return 0;
+    const std::vector<llama_token>& toks = bn->seqs[i].tokens;
+    const size_t written =
+        llama_state_seq_save_file(bn->ctx, path, i, toks.data(), toks.size());
+    if (written == 0) {
+        bn_set_err(out_err, std::string("could not write the KV cache to ") + path);
+        return -1;
+    }
+#ifdef BN_DEBUG_LOG
+    std::fprintf(stderr, "[%s] bn_slot_save: slot=%d seq=%d tokens=%zu bytes=%zu\n",
+                 bnapi::kTag, slot, i, toks.size(), written);
+#endif
+    return static_cast<int32_t>(toks.size());
+}
+
+// Reads the sequence file at [path] into the current sequence. Returns the
+// token count, or -1 when llama.cpp rejected it (or found no room).
+static int bn_read_seq_file(BnContext* bn, const char* path) {
+    std::vector<llama_token> toks(static_cast<size_t>(bn->n_ctx));
+    size_t n = 0;
+    const size_t read = llama_state_seq_load_file(bn->ctx, path, bn->seq, toks.data(),
+                                                  toks.size(), &n);
+    if (read == 0) {
+        // A failed read may have placed part of the sequence.
+        bnapi::kv_seq_rm(bn, bn->seq, 0);
+        return -1;
+    }
+    toks.resize(n);
+    bn_kv(bn) = std::move(toks);
+    return static_cast<int>(n);
+}
+
+int32_t bn_slot_load(BnContext* bn, int32_t slot, const char* path, char** out_err) {
+    if (!bn || !path) {
+        bn_set_err(out_err, "ctx and path must not be NULL");
+        return -1;
+    }
+    if (slot < 0) {
+        bn_set_err(out_err, "slot must not be negative");
+        return -1;
+    }
+    bn_select_slot(bn, slot);
+    bn_empty_seq(bn, bn->seq);
+    // The restored cells must fit next to the other slots' caches: compact
+    // the cache first, then empty the other slots, before giving up.
+    int n = bn_read_seq_file(bn, path);
+    if (n < 0 && bnapi::kv_defrag(bn)) n = bn_read_seq_file(bn, path);
+    if (n < 0) {
+        bool evicted = false;
+        while (bn_evict_other(bn)) evicted = true;
+        if (evicted) {
+            bnapi::kv_defrag(bn);
+            n = bn_read_seq_file(bn, path);
+        }
+    }
+    if (n < 0) {
+        bn_invalidate_kv(bn);
+        bn_set_err(out_err, std::string("could not restore the KV cache from ") + path +
+                   " (missing file, another model, or no room in the context)");
+        return -1;
+    }
+#ifdef BN_DEBUG_LOG
+    std::fprintf(stderr, "[%s] bn_slot_load: slot=%d seq=%d tokens=%d\n",
+                 bnapi::kTag, slot, bn->seq, n);
+#endif
+    return n;
+}
+
+void bn_slot_clear(BnContext* bn, int32_t slot) {
+    if (!bn || slot < 0) return;
+    const int i = bn_find_slot(bn, slot);
+    if (i >= 0) bn_empty_seq(bn, i);
 }
 
 const char* bn_meta(const BnContext* bn, const char* key) {

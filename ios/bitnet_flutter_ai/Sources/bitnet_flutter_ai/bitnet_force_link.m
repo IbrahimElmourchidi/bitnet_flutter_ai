@@ -40,6 +40,10 @@ extern int32_t bn_last_prompt_reused(const void *);
 // ABI v3
 extern int32_t bn_prompt_slot(void *, const char *, int32_t, int32_t, char **);
 extern int32_t bn_last_prompt_tokens(const void *);
+// ABI v4
+extern int32_t bn_slot_save(void *, int32_t, const char *, char **);
+extern int32_t bn_slot_load(void *, int32_t, const char *, char **);
+extern void bn_slot_clear(void *, int32_t);
 
 __attribute__((used))
 const void *bitnet_force_link_refs[] = {
@@ -58,4 +62,7 @@ const void *bitnet_force_link_refs[] = {
     (const void *)&bn_last_prompt_reused,
     (const void *)&bn_prompt_slot,
     (const void *)&bn_last_prompt_tokens,
+    (const void *)&bn_slot_save,
+    (const void *)&bn_slot_load,
+    (const void *)&bn_slot_clear,
 };

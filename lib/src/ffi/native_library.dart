@@ -12,7 +12,7 @@ import '../model/bitnet_model_info.dart' show EngineBackend;
 import 'bindings.dart';
 
 /// C ABI version this Dart code drives (mirrors `BN_ABI_VERSION`).
-const int kBnAbiVersion = 3;
+const int kBnAbiVersion = 4;
 
 /// `bn_prompt` return code for an aborted prefill (mirrors `BN_ABORTED`).
 const int _kBnAborted = -2;
@@ -228,6 +228,44 @@ class NativeLibrary implements InferenceBackend {
 
   @override
   int get lastPromptTokens => _ctx == nullptr ? 0 : _b.bn_last_prompt_tokens(_ctx);
+
+  @override
+  int saveSlot(int slot, String path) {
+    _requireContext();
+    return using((arena) {
+      final errPtr = arena<Pointer<Char>>()..value = nullptr;
+      final n = _b.bn_slot_save(
+          _ctx, slot, path.toNativeUtf8(allocator: arena).cast<Char>(), errPtr);
+      if (n < 0) {
+        throw BitNetInferenceException(
+            message: 'bn_slot_save failed',
+            nativeError: _readAndFreeErr(errPtr.value));
+      }
+      return n;
+    });
+  }
+
+  @override
+  int loadSlot(int slot, String path) {
+    _requireContext();
+    return using((arena) {
+      final errPtr = arena<Pointer<Char>>()..value = nullptr;
+      final n = _b.bn_slot_load(
+          _ctx, slot, path.toNativeUtf8(allocator: arena).cast<Char>(), errPtr);
+      if (n < 0) {
+        throw BitNetInferenceException(
+            message: 'bn_slot_load failed',
+            nativeError: _readAndFreeErr(errPtr.value));
+      }
+      return n;
+    });
+  }
+
+  @override
+  void clearSlot(int slot) {
+    _requireContext();
+    _b.bn_slot_clear(_ctx, slot);
+  }
 
   /// Context window size of the loaded model, or -1 if not loaded.
   int contextSize() => _ctx == nullptr ? -1 : _b.bn_context_size(_ctx);

@@ -1,6 +1,6 @@
 name: bitnet_flutter_ai
 description: Run Microsoft BitNet b1.58 2B-4T locally on Android, iOS, desktop, and Web (WASM).
-version: 0.3.0-beta.1
+version: 0.4.0-beta.1
 homepage: https://github.com/IbrahimElmourchidi/bitnet_flutter_ai
 repository: https://github.com/IbrahimElmourchidi/bitnet_flutter_ai
 issue_tracker: https://github.com/IbrahimElmourchidi/bitnet_flutter_ai/issues
@@ -21,6 +21,8 @@ dependencies:
   system_info2: ^4.0.0
   plugin_platform_interface: ^2.1.8
   path: ^1.9.1
+  meta: ^1.15.0
+  web: ^1.1.0
   jni: ^1.1.2
   objective_c: ^9.6.4
   jni_flutter: ^1.0.4+1

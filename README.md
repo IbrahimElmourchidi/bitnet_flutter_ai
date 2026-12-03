@@ -1,7 +1,7 @@
 # bitnet\_flutter\_ai
 
-> **Beta — `0.3.0-beta.1`.**  
-> The public API is stable in shape but may change before `1.0.0` (0.3.0 has
+> **Beta — `0.4.0-beta.1`.**  
+> The public API is stable in shape but may change before `1.0.0` (0.4.0 has
 > breaking changes — see the [CHANGELOG](CHANGELOG.md) for migration steps).
 > The Web WASM artefact is not published to pub.dev — see
 > [Building Native Libraries](#building-native-libraries) below.
@@ -24,6 +24,8 @@ Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
+- [Persistent chat](#persistent-chat)
+- [Command-line chat](#command-line-chat)
 - [API Reference](#api-reference)
 - [Web Setup](#web-setup)
 - [Building Native Libraries](#building-native-libraries)
@@ -72,7 +74,7 @@ Add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  bitnet_flutter_ai: ^0.3.0-beta.1
+  bitnet_flutter_ai: ^0.4.0-beta.1
 ```
 
 Then run:
@@ -91,45 +93,18 @@ import 'package:bitnet_flutter_ai/bitnet_flutter_ai.dart';
 final engine = BitNetEngine(model: BitNetCatalog.defaultModel);
 await engine.load(onProgress: (p) => print('Downloading: ${(p * 100).toInt()}%'));
 
-final session = BitNetSession(
+// The app's chat: restored from disk if there is one, saved after every turn.
+final session = await BitNetSession.open(
   engine: engine,
   systemPrompt: 'You are a helpful, concise assistant.',
 );
+session.watchAppLifecycle(); // saves the KV cache when the app is backgrounded
+
 await for (final text in session.chat('Explain ternary quantization')) {
   stdout.write(text);
 }
 
 await engine.dispose(); // frees the model and the inference isolate
-```
-
-### Long conversations
-
-Every chat turn sends the whole conversation, and the engine reuses the part
-it has already processed (its KV cache): a turn only processes the new
-message, so it stays fast as the conversation grows. To keep it that way:
-
-- When the history passes `maxHistoryTurns` (default 12), the oldest turns are
-  dropped **in one block**, down to `trimHistoryTo` (default: half). Dropping
-  changes the start of the prompt, so the next turn processes the whole
-  history again — once per block, not on every turn.
-- Each session has its own cache slots, so several sessions on one engine
-  (an extractor and a chat, say), and a session's own `summarize` / `extract`
-  calls, don't make the chat start over.
-- `summarizeDroppedTurns: true` keeps the facts the user stated in dropped
-  turns (a name, an income, a goal) in `session.memory`, and adds them to
-  every later prompt. It costs one extra generation per dropped block.
-
-```dart
-final session = BitNetSession(
-  engine: engine,
-  systemPrompt: 'You are a friendly finance assistant.',
-  maxHistoryTurns: 12,
-  summarizeDroppedTurns: true,
-);
-await session.chat('My name is Sara and I earn 4,200 a month.').join();
-// ... many turns later, after the first turns were dropped:
-await session.chat('What is my income?').join(); // "Your monthly income is $4,200."
-print(session.lastPromptStats); // PromptStats(241 tokens, 227 reused)
 ```
 
 ### Structured extraction (e.g. expense parsing)
@@ -210,6 +185,144 @@ See the `example/` app for a tabbed demo of every public API.
 
 ---
 
+## Persistent chat
+
+A `BitNetSession` is one long-running conversation. It survives the app being
+closed and the user switching models.
+
+### What is kept, and what the model sees
+
+| | What | Size |
+|---|---|---|
+| `transcript` | Every message, with its time, for your UI. Never compacted. | Text |
+| `history` | The window of recent turns the model reads. | Text |
+| `facts` | What the user said about themselves in turns that left the window. | Text |
+| KV snapshot | The model's processed state of the window, so a restored chat does not have to be read again. | ~75–115 KB per token |
+
+The model has a 4,096-token context. The window is compacted when it gets
+too long. The oldest exchanges are dropped **in one block**, and the
+facts the user stated in them are added to `facts`. Every later prompt
+carries those facts after the system prompt.
+
+Each turn sends the window again, and the engine reuses the part it has
+already processed (its KV cache), so a turn only processes the new message.
+A compaction changes the start of the prompt, so the turn after it processes
+the whole window again. Compacting in blocks pays that once per block.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `maxHistoryTurns` | 40 | Most window entries (user + assistant messages) |
+| `trimHistoryTo` | half of it | Entries left after a count-based compaction |
+| `compactToFraction` | 0.5 | When the prompt would not leave room for the reply, drop old exchanges until it is at most this fraction of the budget |
+| `summarizeDroppedTurns` | `true` | Keep the facts from dropped turns (one extra generation per compaction) |
+| `maxFacts` | 24 | Oldest facts go first |
+| `maxTranscriptEntries` | `null` (no limit) | Cap on the stored transcript |
+
+### Saving and restoring
+
+```dart
+// Simplest: one call. Reads the chat from the platform's default store
+// (Application Support on Android/iOS/desktop, with the KV snapshot kept out
+// of device backups; localStorage on the web) and saves every change back
+// (autoSave).
+final session = await BitNetSession.open(engine: engine);
+
+// Or manage storage yourself:
+final json = session.toJson();                    // JSON-encodable map
+final again = BitNetSession.fromJson(json, engine: engine);
+
+// Or plug in your own storage: implement ChatStore (read/write/delete, plus
+// the snapshot methods), or use FileChatStore(directory) / MemoryChatStore().
+final custom = BitNetSession(engine: engine, store: myStore, autoSave: true);
+```
+
+`autoSave` writes the chat (text only, small) after every finished turn and
+every change. The **KV snapshot is written only when you ask**, because it is
+large (BitNet 2B-4T: 77 KB per token, 38 MB for a 500-token chat, about
+300 MB for a full window):
+
+```dart
+// Flutter: saves the chat + snapshot when the app is hidden, paused or
+// detached. The hidden → paused sequence writes the snapshot once.
+final watch = session.watchAppLifecycle();
+// ... watch.dispose() when the session is no longer used.
+
+// Or yourself, from your own lifecycle handling / before exit:
+await session.persist();          // save() + saveSnapshot()
+await session.handleAppLifecycle(state);
+```
+
+`attachEngine` (and `open` with an engine) restores the snapshot when it was
+saved for the same model file. Measured on Linux, BitNet 2B-4T, a restored
+8-turn chat (502 tokens): the first reply started after **0.37 s with the
+snapshot, 9.0 s without**.
+
+### Switching models
+
+The conversation outlives the engine:
+
+```dart
+await session.saveSnapshot();              // optional: fast switch back
+final old = await session.detachEngine();  // stops a running reply first
+await old?.dispose();
+final engine = BitNetEngine(model: otherModel);
+await engine.load();
+await session.attachEngine(engine);        // same chat, new model's template
+```
+
+Past replies are rendered in the new model's chat template, and the window is
+re-fitted to its context on the next turn. A snapshot is only loaded for the
+model that wrote it.
+
+### Clearing and editing
+
+```dart
+await session.clear();                  // transcript, window, facts, KV cache, stored copy
+await session.clear(keepFacts: true);   // start over but keep what it knows
+await session.undoLastExchange();       // remove the last message + reply
+session.regenerate();                   // ask the last message again (a Stream)
+session.addFact('Prefers short answers');
+session.removeFact('...');
+await session.compact();                // compact now (e.g. while idle)
+session.contextUsage;                   // ContextUsage(1840 / 3584 tokens)
+session.lastPromptStats;                // PromptStats(241 tokens, 227 reused)
+```
+
+### Web
+
+On the web the chat is kept in `localStorage` (`LocalStorageChatStore`). There
+is **no KV snapshot**, because the browser has no file system for it, so after a
+page reload the first reply re-reads the chat window (a few seconds per hundred
+tokens with the single-threaded WASM build). Browsers allow about **5 MB of
+localStorage per site**. For very long chats, set `maxTranscriptEntries` or
+provide your own `ChatStore` (e.g. IndexedDB).
+
+---
+
+## Command-line chat
+
+`bin/bitnet_chat.dart` is a terminal chat over the same session, written in
+plain Dart. It imports `package:bitnet_flutter_ai/bitnet_core.dart`, the
+part of the package without Flutter. Use it to test long-running chats
+without the app. On Linux, after building the native libraries:
+
+```bash
+./tool/chat_cli.sh                                  # interactive; /help lists commands
+./tool/chat_cli.sh --say "My name is Sam."          # one turn, saved, exit
+./tool/chat_cli.sh --say "What is my name?"         # a new process continues the chat
+./tool/chat_cli.sh --show                           # print the saved conversation
+./tool/chat_cli.sh --model tiiuae/Falcon3-1B-Instruct-1.58bit
+```
+
+It saves the chat after every turn and the KV snapshot on exit, and prints
+how much of each prompt was reused. Commands include `/history`, `/window`,
+`/facts`, `/undo`, `/retry`, `/compact`, `/clear`, `/stats`, and `/model <id>`
+for switching models mid-chat. It finds the GGUF in `$BITNET_MODEL_DIR`,
+`~/.local/share/bitnet_flutter_ai`, or where the example app downloaded it.
+`--model-file` overrides that.
+
+---
+
 ## API Reference
 
 ### `BitNetEngine`
@@ -223,6 +336,7 @@ See the `example/` app for a tabbed demo of every public API.
 | `Stream<String> generate(String prompt, {GenerationOptions options})` | Text-only convenience. |
 | `Future<int> countTokens(String text, {bool addBos})` | Tokens the text occupies in the context window. |
 | `Future<void> cancelGeneration()` | Stops the running generation; its stream completes with what was produced. |
+| `saveCache(slot, path)` / `loadCache(slot, path)` / `clearCache(slot)` | Write / read / empty one cache slot's KV cache (native only: `supportsCacheFiles`). Sessions use these for snapshots. |
 | `Future<void> dispose()` | Frees the model and the isolate / WASM context. |
 
 ### `GenerationOptions`
@@ -240,13 +354,19 @@ own slots. The first `TokenEvent` of a generation carries `PromptStats`
 
 | Member | Description |
 |---|---|
-| `chat(message)` | Streams a reply; history is kept and trimmed in blocks (`maxHistoryTurns`, `trimHistoryTo`) and by token budget. |
+| `BitNetSession.open({engine, store, autoSave: true, ...})` | The app's chat, restored from `store` (default: `ChatStore.platformDefault()`). |
+| `BitNetSession({engine, store, autoSave, ...})` / `.fromJson(json, ...)` / `toJson()` | New / restored session; JSON of the conversation. |
+| `chat(message)` | Streams a reply; the window is compacted in blocks (`maxHistoryTurns`, `compactToFraction`). |
 | `extract(text, shape:, instructions:, examples:, today:)` | Grammar-constrained JSON + `ExtractResult.confidence` / `fieldConfidence`. |
 | `summarize(text, style:)` / `assist(question, context:)` | Stateless one-shots. |
 | `stop()` | Cancels the running generation. |
-| `history`, `clearHistory()`, `setSystemPrompt()` | Conversation state. |
-| `memory` | Facts from dropped turns (with `summarizeDroppedTurns: true`). |
-| `lastPromptStats` | How much of the last chat prompt came from the KV cache. |
+| `engine`, `attachEngine(engine)`, `detachEngine()` | Switch models without losing the conversation. |
+| `transcript`, `history`, `facts` / `memory` | Everything said; what the model sees; what it remembers. |
+| `clear({keepFacts})`, `undoLastExchange()`, `regenerate()`, `compact()` | Edit the conversation. |
+| `addFact()`, `removeFact()`, `setSystemPrompt()` | Edit what the model is told. |
+| `save()`, `persist()`, `saveSnapshot()`, `restoreSnapshot()` | Write the chat / the KV snapshot. |
+| `watchAppLifecycle()`, `handleAppLifecycle(state)` | Persist when the app goes to the background (Flutter). |
+| `lastPromptStats`, `contextUsage` | Cache reuse and context use of the last turn. |
 
 ### Model catalog
 
@@ -508,6 +628,9 @@ DeviceInspector            — RAM / thermal / power via JNIgen (Android) and
   `arm64` + simulator). macOS and Windows require building the bridge from
   source; web is built with `tool/build_web.sh`.
 - iOS has been verified in the **simulator only**, not yet on a physical device.
+- **The bundled iOS xcframeworks are out of date** (they predate ABI v2) and
+  must be rebuilt on a Mac before iOS can load a model: see
+  [ios/WORK_LEFT.md](ios/WORK_LEFT.md).
 - The PrismML (`Ternary-Bonsai-*`, Q2\_0) backend is **native-only**, and the
   bundled Android/Linux PrismML libraries must be rebuilt from a recent
   `prism` branch of the fork to load Bonsai models (see
@@ -516,6 +639,8 @@ DeviceInspector            — RAM / thermal / power via JNIgen (Android) and
   the 2B model). The ~1.1 GB model lives in the WASM heap, so mobile browsers
   will run out of memory. Cancellation on web takes effect at the next token.
 - macOS and Windows are untested.
+- Chat persistence on the web keeps text only (no KV snapshot): see
+  [Persistent chat → Web](#web).
 - BitNet 2B-4T and Falcon3 are English-centric; use a Bonsai model for other
   languages.
 

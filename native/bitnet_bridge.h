@@ -28,6 +28,10 @@
  * other), and bn_last_prompt_tokens reports the prompt size. bn_prompt is
  * bn_prompt_slot with slot 0. Prefix reuse also matches by text, so a
  * previous reply that re-tokenizes differently is still reused.
+ *
+ * ABI version 4 adds bn_slot_save / bn_slot_load / bn_slot_clear: a slot's
+ * KV cache can be written to a file and read back (after an app restart),
+ * so a restored chat does not have to prefill its whole history again.
  */
 
 #ifdef __cplusplus
@@ -45,7 +49,7 @@ extern "C" {
 typedef struct BnContext BnContext;
 
 /** Version of this C ABI. Bumped on any incompatible change. */
-#define BN_ABI_VERSION 3
+#define BN_ABI_VERSION 4
 
 /**
  * How many cache slots keep their KV cache at the same time. A prompt for
@@ -278,6 +282,44 @@ int32_t bn_prompt_slot(
  * in the KV cache (reused + prefilled). -1 if ctx is NULL.
  */
 int32_t bn_last_prompt_tokens(const BnContext* ctx);
+
+/* ------------------------------------------------------------------
+ * ABI v4
+ * ------------------------------------------------------------------ */
+
+/**
+ * Writes [slot]'s KV cache, and the tokens it holds, to the file at [path]
+ * (llama.cpp sequence-state format; overwritten if it exists).
+ *
+ * The file is only valid for the same model file, backend and ABI version:
+ * the caller must record and check that itself.
+ *
+ * @return the number of tokens saved; 0 when the slot holds nothing (no file
+ *         is written); -1 on error (see out_err).
+ */
+int32_t bn_slot_save(
+    BnContext*   ctx,
+    int32_t      slot,
+    const char*  path,
+    char**       out_err
+);
+
+/**
+ * Replaces [slot]'s KV cache with the one bn_slot_save wrote to [path]. The
+ * next bn_prompt_slot for [slot] reuses it like any cached prefix.
+ *
+ * @return the number of tokens restored, or -1 on error (the slot is then
+ *         left empty and the next prompt prefills in full).
+ */
+int32_t bn_slot_load(
+    BnContext*   ctx,
+    int32_t      slot,
+    const char*  path,
+    char**       out_err
+);
+
+/** Empties [slot]'s KV cache. No-op for a slot that holds nothing. */
+void bn_slot_clear(BnContext* ctx, int32_t slot);
 
 #ifdef __cplusplus
 } /* extern "C" */
