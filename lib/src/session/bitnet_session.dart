@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import '../diagnostics/bitnet_log.dart';
 import '../engine/bitnet_engine.dart';
@@ -9,6 +10,8 @@ import '../model/bitnet_model_info.dart';
 import 'chat_store.dart';
 import 'chat_templates.dart';
 import 'json_shape.dart';
+import '../rag/bm25.dart';
+import '../rag/knowledge_source.dart';
 
 /// Role of a participant in a chat conversation.
 enum ChatRole { system, user, assistant }
@@ -26,26 +29,59 @@ class ChatTurn {
 /// One message of the whole conversation, as the user saw it
 /// ([BitNetSession.transcript]).
 final class ChatMessage {
+  /// Unique id, kept across [toJson] / [ChatMessage.fromJson]: a stable key
+  /// for a list item, or for acting on one message.
+  final String id;
+
   final ChatRole role;
   final String text;
 
   /// When the message was sent (user) or finished (assistant).
   final DateTime at;
 
-  const ChatMessage(this.role, this.text, this.at);
+  /// The message did not get a complete reply:
+  /// * an assistant message was cut off before the model finished it (the
+  ///   user stopped it, or the app closed mid-reply);
+  /// * a user message was never answered (the app closed before the reply
+  ///   started). [BitNetSession.regenerate] asks it again.
+  final bool interrupted;
 
-  Map<String, Object?> toJson() =>
-      {'role': role.name, 'text': text, 'at': at.toUtc().toIso8601String()};
+  /// A message; [id] defaults to a new unique one.
+  ChatMessage(this.role, this.text, this.at,
+      {String? id, this.interrupted = false})
+      : id = id ?? _newMessageId();
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'role': role.name,
+        'text': text,
+        'at': at.toUtc().toIso8601String(),
+        if (interrupted) 'interrupted': true,
+      };
 
   factory ChatMessage.fromJson(Map<String, Object?> json) => ChatMessage(
         ChatRole.values.byName(json['role'] as String),
         json['text'] as String,
         DateTime.parse(json['at'] as String).toLocal(),
+        id: json['id'] as String?,
+        interrupted: json['interrupted'] == true,
       );
+
+  ChatMessage _asInterrupted() =>
+      ChatMessage(role, text, at, id: id, interrupted: true);
 
   @override
   String toString() => '${role.name}: $text';
 }
+
+final Random _idRandom = Random();
+int _idCount = 0;
+
+/// Time, a per-process counter and a random part: unique across restarts.
+String _newMessageId() =>
+    '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-'
+    '${(_idCount++ & 0xfffff).toRadixString(36)}'
+    '${_idRandom.nextInt(1 << 24).toRadixString(36).padLeft(5, '0')}';
 
 /// How full the model's context window was on the last chat turn
 /// ([BitNetSession.contextUsage]).
@@ -86,6 +122,33 @@ final class _Generated {
   const _Generated(this.text, this.modelId);
 }
 
+/// The chat turn being generated: what [BitNetSession.toJson] saves when the
+/// app is closed mid-reply.
+final class _InFlight {
+  final ChatTurn user;
+  final ChatMessage userMessage;
+  final BitNetEngine engine;
+  final StringBuffer reply = StringBuffer();
+  final String replyId = _newMessageId();
+
+  /// [BitNetSession.stop] was called.
+  bool stopped = false;
+
+  _InFlight(this.user, this.userMessage, this.engine);
+}
+
+/// Earlier exchanges shown to the model with a user turn (see
+/// [BitNetSession.recallExchanges]).
+final class _Recall {
+  /// The text put before the user's message.
+  final String text;
+
+  /// The [ChatMessage.id]s it quotes.
+  final List<String> ids;
+
+  const _Recall(this.text, this.ids);
+}
+
 /// High-level, prompt-template-aware API over a [BitNetEngine].
 ///
 /// * [chat] — a long-running conversation that can outlive the app process
@@ -115,9 +178,14 @@ final class _Generated {
 ///
 /// Each turn sends the window again, and the engine reuses the part it has
 /// already processed (its KV cache), so a turn costs about the new message
-/// plus the reply. Compaction changes the start of the prompt, so the turn
-/// after it processes the whole window again: compacting in blocks pays
-/// that once per block. [lastPromptStats] shows how much was reused.
+/// plus the reply. Compaction changes the start of the prompt, so the whole
+/// window has to be processed again: compacting in blocks pays that once
+/// per block, and by default it happens right after a reply, while the user
+/// reads it ([compactAtFraction]), not when the next message arrives.
+/// [lastPromptStats] shows how much was reused.
+///
+/// With [recallExchanges], each new message also brings back the earlier
+/// exchanges about the same thing, from turns no longer in the window.
 ///
 /// ## Persistence
 ///
@@ -184,9 +252,29 @@ class BitNetSession {
   final int maxFacts;
 
   /// At most this many [transcript] messages are kept (and saved); the
-  /// oldest go first. `null`: no limit. Only the UI reads the transcript, so
-  /// this bounds storage, not what the model knows.
+  /// oldest go first. `null`: no limit. The UI reads the transcript, and
+  /// [recallExchanges] searches it; the model's window is bounded anyway.
   final int? maxTranscriptEntries;
+
+  /// After each reply (and when an engine is attached), a window that fills
+  /// more than this fraction of the prompt budget is compacted at once,
+  /// down to [compactToFraction], and the shorter window is read into the
+  /// KV cache. That is done while the user reads the reply, so the next
+  /// message does not wait for it. `null`: compact only when a message
+  /// does not fit. Has no effect unless greater than [compactToFraction].
+  final double? compactAtFraction;
+
+  /// For each new message, up to this many earlier exchanges (a user
+  /// message and its reply) that are no longer in the window are looked up
+  /// in [transcript] by keyword (BM25) and given to the model with the
+  /// message. The model can then answer about things said long ago,
+  /// including its own replies, which [facts] do not keep. `0` (default):
+  /// off.
+  ///
+  /// The recalled text becomes part of that turn in the window, so later
+  /// turns reuse it from the KV cache; it costs window space until
+  /// compacted. [lastRecalled] shows what the last turn recalled.
+  final int recallExchanges;
 
   /// Decoding defaults for [chat], [summarize] and [assist]. ([extract]
   /// always decodes greedily.)
@@ -204,6 +292,20 @@ class BitNetSession {
 
   /// Facts the user stated in dropped turns, oldest first.
   final List<String> _facts = <String>[];
+
+  /// The [ChatMessage.id] of each turn in [_history].
+  final Expando<String> _turnIds = Expando<String>('messageId');
+
+  /// Earlier exchanges recalled for a user turn in [_history].
+  final Expando<_Recall> _recalls = Expando<_Recall>('recall');
+
+  /// The chat turn being generated, if any.
+  _InFlight? _inFlight;
+
+  /// The engine [detachEngine] is detaching: work between turns on it stops.
+  BitNetEngine? _detaching;
+
+  List<ChatMessage> _lastRecalled = const [];
 
   /// Chat turns, and every operation that reads or changes the conversation
   /// or the chat's cache, run strictly in order: a turn's prompt is built
@@ -232,9 +334,14 @@ class BitNetSession {
   /// before the first turn, or when the engine does not report it.
   PromptStats? get lastPromptStats => _lastPromptStats;
 
-  /// How full the context window was on the last [chat] turn, e.g. for a
-  /// "memory almost full" hint. `null` before the first turn on the engine.
+  /// How full the context window is: measured after each reply and
+  /// compaction, e.g. for a "memory almost full" hint. `null` until it has
+  /// been measured with the attached engine.
   ContextUsage? get contextUsage => _contextUsage;
+
+  /// The earlier messages recalled for the last [chat] turn (see
+  /// [recallExchanges]), oldest first. Empty when nothing was recalled.
+  List<ChatMessage> get lastRecalled => _lastRecalled;
 
   /// A session over [engine] (which may be attached later with
   /// [attachEngine]). Starts an empty conversation: use [open] or
@@ -250,6 +357,8 @@ class BitNetSession {
     this.summarizeDroppedTurns = true,
     this.maxFacts = 24,
     this.maxTranscriptEntries,
+    this.compactAtFraction = 0.8,
+    this.recallExchanges = 0,
     this.options = const GenerationOptions(),
   })  : assert(maxHistoryTurns > 0),
         assert(trimHistoryTo == null ||
@@ -257,6 +366,9 @@ class BitNetSession {
         assert(compactToFraction > 0 && compactToFraction <= 1),
         assert(maxFacts >= 0),
         assert(maxTranscriptEntries == null || maxTranscriptEntries > 0),
+        assert(compactAtFraction == null ||
+            (compactAtFraction > 0 && compactAtFraction <= 1)),
+        assert(recallExchanges >= 0),
         assert(!autoSave || store != null, 'autoSave needs a store'),
         trimHistoryTo = trimHistoryTo ?? maxHistoryTurns ~/ 2,
         _engine = engine, // ignore: prefer_initializing_formals
@@ -279,6 +391,8 @@ class BitNetSession {
     bool summarizeDroppedTurns = true,
     int maxFacts = 24,
     int? maxTranscriptEntries,
+    double? compactAtFraction = 0.8,
+    int recallExchanges = 0,
     GenerationOptions options = const GenerationOptions(),
   }) {
     final session = BitNetSession(
@@ -291,6 +405,8 @@ class BitNetSession {
       summarizeDroppedTurns: summarizeDroppedTurns,
       maxFacts: maxFacts,
       maxTranscriptEntries: maxTranscriptEntries,
+      compactAtFraction: compactAtFraction,
+      recallExchanges: recallExchanges,
       options: options,
     );
     session._restore(json);
@@ -316,6 +432,8 @@ class BitNetSession {
     bool summarizeDroppedTurns = true,
     int maxFacts = 24,
     int? maxTranscriptEntries,
+    double? compactAtFraction = 0.8,
+    int recallExchanges = 0,
     GenerationOptions options = const GenerationOptions(),
   }) async {
     final s = store ?? await ChatStore.platformDefault();
@@ -331,6 +449,8 @@ class BitNetSession {
             summarizeDroppedTurns: summarizeDroppedTurns,
             maxFacts: maxFacts,
             maxTranscriptEntries: maxTranscriptEntries,
+            compactAtFraction: compactAtFraction,
+            recallExchanges: recallExchanges,
             options: options,
           )
         : BitNetSession.fromJson(
@@ -344,6 +464,8 @@ class BitNetSession {
             summarizeDroppedTurns: summarizeDroppedTurns,
             maxFacts: maxFacts,
             maxTranscriptEntries: maxTranscriptEntries,
+            compactAtFraction: compactAtFraction,
+            recallExchanges: recallExchanges,
             options: options,
           );
     BitNetLog.log('session',
@@ -366,12 +488,21 @@ class BitNetSession {
   /// user switched models). Waits for the running turn to finish first.
   ///
   /// The conversation is kept: the window is rendered in the new model's
-  /// template and re-fitted to its context on the next turn. With
-  /// [restoreSnapshot], a saved KV snapshot of this same model is loaded,
-  /// so the next turn does not re-read the window. [engine] must be loaded
-  /// for that.
-  Future<void> attachEngine(BitNetEngine engine,
-      {bool restoreSnapshot = true}) async {
+  /// template and re-fitted to its context. With [restoreSnapshot], a saved
+  /// KV snapshot of this same model is loaded, so the next turn does not
+  /// re-read the window. [engine] must be loaded for that.
+  ///
+  /// Then, in the background (a message sent meanwhile waits for it), the
+  /// window is measured ([contextUsage]) and, when it is over
+  /// [compactAtFraction] of this model's budget (e.g. a model with a
+  /// smaller context), compacted and read into the KV cache. With
+  /// [prewarm], the window is read into the cache even when it was not
+  /// compacted (a no-op when the snapshot was restored), so the first reply
+  /// starts without re-reading it.
+  ///
+  /// Returns whether a KV snapshot was restored.
+  Future<bool> attachEngine(BitNetEngine engine,
+      {bool restoreSnapshot = true, bool prewarm = false}) async {
     await _enqueue(() async {
       _engine = engine;
       _lastPromptStats = null;
@@ -380,17 +511,22 @@ class BitNetSession {
       _applyGeneratedText();
       BitNetLog.log('session', 'engine attached: ${engine.model.id}');
     });
-    if (restoreSnapshot) await this.restoreSnapshot();
+    final restored = restoreSnapshot && await this.restoreSnapshot();
+    _enqueue(() => _maintain(engine, warm: prewarm)).ignore();
+    return restored;
   }
 
-  /// Stops the running turn, waits for it to settle, and detaches the
-  /// engine. Returns it (not disposed: that is the caller's job), or `null`
+  /// Stops the running turn (and any compaction between turns), waits for
+  /// it to settle, and detaches the engine. Returns it (not disposed: that is the caller's job), or `null`
   /// when none was attached. The conversation is kept.
   Future<BitNetEngine?> detachEngine() async {
-    await _engine?.cancelGeneration();
+    final e = _engine;
+    _detaching = e; // skips the rest of any compaction between turns
+    await e?.cancelGeneration();
     return _enqueue(() async {
       final e = _engine;
       _engine = null;
+      _detaching = null;
       return e;
     });
   }
@@ -473,6 +609,7 @@ class BitNetSession {
         if (!keepFacts) _facts.clear();
         _lastPromptStats = null;
         _contextUsage = null;
+        _lastRecalled = const [];
         _snapshotDirty = false;
         final e = _engine;
         if (e != null && e.isLoaded) {
@@ -522,35 +659,49 @@ class BitNetSession {
   String? _removeLastExchange() {
     final u = _transcript.lastIndexWhere((m) => m.role == ChatRole.user);
     if (u == -1) return null;
-    final text = _transcript[u].text;
+    final message = _transcript[u];
     _transcript.removeRange(u, _transcript.length);
-    final h = _history.lastIndexWhere((t) => t.role == ChatRole.user);
+    // The same message in the window. It is not there when it was never
+    // answered (the app closed first) or was compacted away.
+    var h = _history.indexWhere((t) => _turnIds[t] == message.id);
+    if (h == -1) {
+      // A window saved without ids: its last user turn, if it is this one.
+      final last = _history.lastIndexWhere((t) => t.role == ChatRole.user);
+      if (last != -1 &&
+          _turnIds[_history[last]] == null &&
+          _history[last].content == message.text) {
+        h = last;
+      }
+    }
     if (h != -1) _history.removeRange(h, _history.length);
-    return text;
+    return message.text;
   }
 
-  /// Compacts now (e.g. while the app is idle) instead of on the turn that
-  /// needs room: drops the oldest turns down to [trimHistoryTo] entries and,
-  /// with [summarizeDroppedTurns], adds the facts they state to [facts]
-  /// (when an engine is attached; otherwise on the next turn).
+  /// Compacts now instead of when the window fills up: drops the oldest
+  /// turns down to [trimHistoryTo] entries and, with
+  /// [summarizeDroppedTurns], adds the facts they state to [facts]. With a
+  /// loaded engine, the shorter window is then read into the KV cache, so
+  /// the next turn does not wait for it; without one, the facts are listed
+  /// on the next turn.
   Future<void> compact() => _enqueue(() async {
         _dropOldest(trimHistoryTo);
         _dropLeadingAssistant();
-        final e = _engine;
-        if (_dropped.isNotEmpty && e != null && e.isLoaded) {
-          await _summarizeDropped();
-        }
         _autoSave();
+        final e = _engine;
+        if (e != null && e.isLoaded) await _maintain(e, warm: true);
       });
 
   // -------------------------------------------------------------------- chat
 
   /// Streams the assistant's reply to [message].
   ///
-  /// Both turns are appended to [history] and [transcript] once the reply
-  /// completes. If the stream is cancelled mid-reply, the partial reply is
-  /// kept; if it fails (or produced nothing), the user message is rolled
-  /// back so the conversation never holds an unanswered message.
+  /// Both turns are appended to [history] and [transcript]: the message at
+  /// once, the reply when it completes. If the stream is cancelled
+  /// mid-reply, the partial reply is kept (marked
+  /// [ChatMessage.interrupted]); if it fails (or produced nothing), the
+  /// message is rolled back so the conversation never holds an unanswered
+  /// message. A save while the reply is being generated stores the partial
+  /// reply the same way.
   ///
   /// Throws [BitNetNotLoadedException] synchronously if no loaded engine is
   /// attached; emits [BitNetPromptTooLongException] if [message] alone does
@@ -559,7 +710,7 @@ class BitNetSession {
     final engine = _requireEngine();
     final o = (options ?? this.options).copyWith(cacheSlot: _chatSlot);
     final out = StreamController<String>();
-    final reply = StringBuffer();
+    _InFlight? flight;
     StreamSubscription<TokenEvent>? sub;
     var consumerGone = false;
     var settled = false;
@@ -568,26 +719,35 @@ class BitNetSession {
     void settle({required bool keepReply}) {
       if (settled) return;
       settled = true;
-      final generated = _cutAtStopMarker(reply.toString(), engine);
-      final text = generated.trim();
-      if (keepReply && text.isNotEmpty) {
-        BitNetLog.log('session', 'chat reply ${text.length}ch');
-        final turn = ChatTurn(ChatRole.assistant, text);
-        // Rendered verbatim in later prompts, so they match the KV cache.
-        _generated[turn] = _Generated(generated, engine.model.id);
-        generatedText[turn] = generated;
-        _history.add(turn);
-        _addMessage(ChatMessage(ChatRole.assistant, text, DateTime.now()));
-        _trimToCap();
-      } else {
-        if (_history.isNotEmpty && _history.last.role == ChatRole.user) {
-          _history.removeLast();
+      final f = flight;
+      if (identical(_inFlight, f)) _inFlight = null;
+      if (f != null) {
+        final generated = _cutAtStopMarker(f.reply.toString(), engine);
+        final text = generated.trim();
+        if (keepReply && text.isNotEmpty) {
+          BitNetLog.log('session', 'chat reply ${text.length}ch');
+          final turn = ChatTurn(ChatRole.assistant, text);
+          // Rendered verbatim in later prompts, so they match the KV cache.
+          _generated[turn] = _Generated(generated, engine.model.id);
+          generatedText[turn] = generated;
+          _turnIds[turn] = f.replyId;
+          _history.add(turn);
+          _addMessage(ChatMessage(ChatRole.assistant, text, DateTime.now(),
+              id: f.replyId, interrupted: consumerGone || f.stopped));
+          _trimToCap();
+          // Compact (if needed) while the user reads the reply.
+          _enqueue(() => _maintain(engine)).ignore();
+        } else {
+          if (_history.isNotEmpty && identical(_history.last, f.user)) {
+            _history.removeLast();
+          }
+          if (_transcript.isNotEmpty &&
+              _transcript.last.id == f.userMessage.id) {
+            _transcript.removeLast();
+          }
         }
-        if (_transcript.isNotEmpty && _transcript.last.role == ChatRole.user) {
-          _transcript.removeLast();
-        }
+        _autoSave();
       }
-      _autoSave();
       if (!finished.isCompleted) finished.complete();
     }
 
@@ -606,9 +766,14 @@ class BitNetSession {
         await out.close();
         return;
       }
-      _history.add(ChatTurn(ChatRole.user, message));
-      _addMessage(ChatMessage(ChatRole.user, message, DateTime.now()));
+      final userMessage = ChatMessage(ChatRole.user, message, DateTime.now());
+      final userTurn = ChatTurn(ChatRole.user, message);
+      _turnIds[userTurn] = userMessage.id;
+      _history.add(userTurn);
+      _addMessage(userMessage);
+      final f = flight = _inFlight = _InFlight(userTurn, userMessage, engine);
       try {
+        _recall(userTurn);
         final prompt = await _fitChatPrompt(engine, o);
         if (consumerGone) {
           settle(keepReply: false);
@@ -621,7 +786,7 @@ class BitNetSession {
         sub = engine.generateTokens(prompt, options: o).listen(
           (e) {
             if (e.prompt != null) _lastPromptStats = e.prompt;
-            reply.write(e.text);
+            f.reply.write(e.text);
             var text = e.text;
             if (leading) {
               text = text.trimLeft();
@@ -656,25 +821,52 @@ class BitNetSession {
     }
   }
 
+  /// Tokens a chat prompt may use: the context minus room for the reply.
+  static int _budget(BitNetEngine engine, GenerationOptions o) =>
+      engine.model.contextLength - (o.maxNewTokens == 0 ? 256 : o.maxNewTokens);
+
+  /// [turns] as the model sees them: a user turn with recalled exchanges
+  /// carries them before its text.
+  List<ChatTurn> _promptTurns(List<ChatTurn> turns) => [
+        for (final t in turns)
+          if (_recalls[t] case final r?)
+            ChatTurn(t.role, '${r.text}\n\n${t.content.trim()}')
+          else
+            t,
+      ];
+
+  /// The chat prompt for the current window.
+  String _windowPrompt(BitNetEngine engine) =>
+      _templateFor(engine).format(_promptTurns(_history), _chatSystemPrompt);
+
+  Future<int> _countWindow(BitNetEngine engine, GenerationOptions o) =>
+      engine.countTokens(_windowPrompt(engine), addBos: o.addBos);
+
   /// Formats the window into a prompt that leaves room for the reply,
   /// compacting the oldest turns as needed.
   Future<String> _fitChatPrompt(BitNetEngine engine, GenerationOptions o) async {
     _trimToCap();
-    final template = _templateFor(engine);
     final reserve = o.maxNewTokens == 0 ? 256 : o.maxNewTokens;
-    final budget = engine.model.contextLength - reserve;
+    final budget = _budget(engine, o);
     while (true) {
-      final prompt = template.format(_history, _chatSystemPrompt);
+      final prompt = _windowPrompt(engine);
       final n = await engine.countTokens(prompt, addBos: o.addBos);
       _contextUsage = ContextUsage(promptTokens: n, budget: budget);
       if (n <= budget) {
         if (_dropped.isEmpty) return prompt;
         // Facts from the turns just dropped; they lengthen the prompt, so
         // it is measured again.
-        await _summarizeDropped();
+        await _summarizeDropped(engine, o);
         continue;
       }
-      if (_history.length <= 1) {
+      if (!_canDropFirstExchange) {
+        // Only the new message is left. Without what it recalled it may fit.
+        final last = _history.last;
+        if (_recalls[last] != null) {
+          _recalls[last] = null;
+          _lastRecalled = const [];
+          continue;
+        }
         throw BitNetPromptTooLongException(
             'message needs $n tokens; ${budget < 0 ? 0 : budget} available '
             '(context ${engine.model.contextLength} minus $reserve reserved '
@@ -684,28 +876,94 @@ class BitNetSession {
     }
   }
 
+  /// Whether the window holds more than its last exchange, so its first
+  /// exchange can be dropped.
+  bool get _canDropFirstExchange {
+    for (var i = 1; i < _history.length; i++) {
+      if (_history[i].role == ChatRole.user) return true;
+    }
+    return false;
+  }
+
   /// Drops the oldest whole exchanges until the prompt is at most [target]
-  /// tokens, or only the newest user message is left.
+  /// tokens, or only the last exchange is left.
   Future<void> _compactTo(
       int target, BitNetEngine engine, GenerationOptions o) async {
-    final template = _templateFor(engine);
     final before = _history.length;
-    while (_history.length > 1) {
+    while (_canDropFirstExchange) {
       // The first exchange: a user turn and the replies up to the next one.
       var end = 1;
-      while (end < _history.length - 1 &&
-          _history[end].role != ChatRole.user) {
+      while (_history[end].role != ChatRole.user) {
         end++;
       }
       _forget(0, end);
       _dropLeadingAssistant();
-      final n = await engine.countTokens(
-          template.format(_history, _chatSystemPrompt),
-          addBos: o.addBos);
-      if (n <= target) break;
+      if (await _countWindow(engine, o) <= target) break;
     }
     BitNetLog.log('session',
         'compacted: ${before - _history.length} entries dropped, ${_history.length} left');
+  }
+
+  /// Between turns: measures the window ([contextUsage]), compacts it when
+  /// it is over [compactAtFraction], lists the facts of dropped turns, and
+  /// then reads the new window into the chat's KV cache (also with [warm]),
+  /// so the next turn reuses it instead of waiting for it.
+  ///
+  /// Runs on [_chain]: a message sent meanwhile waits, as it would have
+  /// waited for the same work on its own turn. Never throws.
+  Future<void> _maintain(BitNetEngine engine, {bool warm = false}) async {
+    bool gone() =>
+        !identical(_engine, engine) ||
+        identical(_detaching, engine) ||
+        !engine.isLoaded;
+    if (gone()) return;
+    final o = options.copyWith(cacheSlot: _chatSlot);
+    try {
+      final budget = _budget(engine, o);
+      var n = await _countWindow(engine, o);
+      _contextUsage = ContextUsage(promptTokens: n, budget: budget);
+      var changed = false;
+      final at = compactAtFraction;
+      if (at != null &&
+          at > compactToFraction &&
+          n > budget * at &&
+          _canDropFirstExchange) {
+        BitNetLog.log('session', 'window at $n of $budget tokens: compacting');
+        await _compactTo((budget * compactToFraction).floor(), engine, o);
+        changed = true;
+      }
+      if (_dropped.isNotEmpty && !gone()) {
+        await _summarizeDropped(engine, o);
+        changed = true;
+      }
+      if (gone()) return;
+      if (changed) {
+        n = await _countWindow(engine, o);
+        _contextUsage = ContextUsage(promptTokens: n, budget: budget);
+        _autoSave();
+      }
+      if ((changed || warm) && _history.isNotEmpty && !gone()) {
+        await _prewarm(engine, o);
+      }
+    } catch (e) {
+      // The next turn compacts and re-reads as needed.
+      BitNetLog.log('session', 'compacting between turns failed: $e');
+    }
+  }
+
+  /// Reads the window into the chat's KV cache: generates one token after
+  /// it, which the next turn's prompt does not reuse (it diverges there).
+  Future<void> _prewarm(BitNetEngine engine, GenerationOptions o) async {
+    final sw = Stopwatch()..start();
+    PromptStats? stats;
+    await for (final e in engine.generateTokens(_windowPrompt(engine),
+        options: GenerationOptions.precise(
+            maxNewTokens: 1, cacheSlot: _chatSlot, addBos: o.addBos))) {
+      stats ??= e.prompt;
+    }
+    _snapshotDirty = true;
+    BitNetLog.log('session',
+        'window read into the cache in ${sw.elapsedMilliseconds} ms${stats == null ? '' : ': $stats'}');
   }
 
   void _trimToCap() {
@@ -759,45 +1017,201 @@ class BitNetSession {
   String? get _chatSystemPrompt {
     if (_facts.isEmpty) return _systemPrompt;
     final sys = _systemPrompt?.trim();
-    final facts = 'Facts the user shared earlier in this conversation:\n'
+    final facts = 'Facts the user shared earlier in this conversation '
+        '("I" and "my" mean the user):\n'
         '${_facts.map((f) => '- $f').join('\n')}';
     return sys == null || sys.isEmpty ? facts : '$sys\n\n$facts';
   }
 
+  // Measured on BitNet 2B-4T: asked for "Topic: fact" lines, the model
+  // copied the headings ("Topic: Name: Sara") and mixed in its advice; this
+  // wording kept every fact. It answers in the first person ("My name is
+  // Sara."), which the facts header in the system prompt accounts for.
+  static const _kFactsRequest =
+      'List every fact I told you about myself in this conversation (my '
+      'name, numbers, goals, decisions), one short line each. Only what I '
+      'said, not your advice. If there are none, write: None';
+
   /// Adds the facts the user stated in the dropped turns to [facts].
   ///
-  /// Only the user's messages are given to the model, the instruction comes
-  /// after them, and facts are appended rather than re-summarised: with a
-  /// small model, a transcript ending on an assistant line gets continued
-  /// instead of summarised, and folding the old note into a new one loses
-  /// facts.
-  Future<void> _summarizeDropped() async {
+  /// The dropped turns open the prompt the chat's KV cache holds (they were
+  /// the start of the window), so the request is asked as the next turn
+  /// after them, in the chat's cache slot: the model reads only the request
+  /// itself, not the dropped turns again. The request is the last turn, so
+  /// a small model answers it rather than continuing the conversation.
+  /// Facts are appended rather than re-summarised: folding the old list
+  /// into a new one loses facts with a small model.
+  ///
+  /// When the dropped turns are too long for one prompt (dropped by several
+  /// compactions without an engine), only the user's messages are given,
+  /// as a fresh prompt.
+  Future<void> _summarizeDropped(
+      BitNetEngine engine, GenerationOptions o) async {
+    final dropped = List<ChatTurn>.of(_dropped);
+    _dropped.clear();
     final said = [
-      for (final t in _dropped)
+      for (final t in dropped)
         if (t.role == ChatRole.user && t.content.trim().isNotEmpty)
           t.content.trim(),
     ];
-    _dropped.clear();
     if (said.isEmpty) return;
-    final prompt = 'Messages from the user:\n'
-        '${said.map((m) => '- $m').join('\n')}\n\n'
-        'List every fact the user stated about themselves (name, numbers, '
-        'goals, decisions), one short line each. If there are none, write: '
-        'None';
+    final template = _templateFor(engine);
+    var prompt = template.format(
+        [..._promptTurns(dropped), const ChatTurn(ChatRole.user, _kFactsRequest)],
+        _chatSystemPrompt);
+    var slot = _chatSlot;
+    if (await engine.countTokens(prompt, addBos: o.addBos) >
+        _budget(engine, _kMemoryOptions)) {
+      prompt = template.format([
+        ChatTurn(
+            ChatRole.user,
+            'Messages from the user:\n'
+            '${said.map((m) => '- $m').join('\n')}\n\n'
+            'List every fact the user stated about themselves (name, '
+            'numbers, goals, decisions), one short line each. If there are '
+            'none, write: None'),
+      ], null);
+      slot = _taskSlot;
+    }
     try {
-      final reply = await _oneShot(prompt, _kMemoryOptions,
-          withSystemPrompt: false);
-      for (final f in _parseFacts(reply)) {
+      final sw = Stopwatch()..start();
+      final buf = StringBuffer();
+      PromptStats? stats;
+      var generated = 0;
+      await for (final e in engine.generateTokens(prompt,
+          options: _kMemoryOptions.copyWith(cacheSlot: slot, addBos: o.addBos))) {
+        stats ??= e.prompt;
+        generated += e.logprobs.isEmpty ? 1 : e.logprobs.length;
+        buf.write(e.text);
+      }
+      if (slot == _chatSlot) _snapshotDirty = true;
+      final before = _facts.length;
+      for (final f in _parseFacts(_sanitizeReply(buf.toString(), engine))) {
+        if (!_isUsefulFact(f)) continue;
         _facts
           ..remove(f)
           ..add(f);
       }
       _capFacts();
-      BitNetLog.log('session', 'memory: ${_facts.length} facts');
+      BitNetLog.log(
+          'session',
+          'memory: ${_facts.length} facts (${_facts.length - before} new) in '
+              '${sw.elapsedMilliseconds} ms, $generated tokens generated'
+              '${stats == null ? '' : ', $stats'}');
     } catch (e) {
       // Missing facts are better than a failed turn: carry on without them.
       BitNetLog.log('session', 'summary of dropped turns failed: $e');
     }
+  }
+
+  // ------------------------------------------------------------------ recall
+
+  /// Puts the earlier exchanges that match [turn]'s text, among those no
+  /// longer in the window, before it (see [recallExchanges]).
+  void _recall(ChatTurn turn) {
+    _lastRecalled = const [];
+    if (recallExchanges <= 0) return;
+    final currentId = _turnIds[turn];
+    final shown = <String>{
+      for (final t in _history) ...[
+        ?_turnIds[t],
+        ...?_recalls[t]?.ids,
+      ],
+    };
+    // An exchange: a user message and the replies after it.
+    final exchanges = <List<ChatMessage>>[];
+    for (final m in _transcript) {
+      if (m.id == currentId) continue;
+      if (m.role == ChatRole.user) {
+        exchanges.add([m]);
+      } else if (exchanges.isNotEmpty) {
+        exchanges.last.add(m);
+      }
+    }
+    if (!exchanges.any((x) => !x.any((m) => shown.contains(m.id)))) return;
+    // Every exchange is indexed, so a word's weight says how rare it is in
+    // the whole conversation; only those out of the window are recalled.
+    final retriever = Bm25Retriever([
+      for (var i = 0; i < exchanges.length; i++)
+        KnowledgeChunk(
+            id: exchanges[i].first.id,
+            text: exchanges[i].map((m) => m.text).join('\n'),
+            source: 'transcript',
+            chunkIndex: i),
+    ], tokenize: _recallTokens);
+    final hits = [
+      for (final h in retriever.query(turn.content, k: exchanges.length))
+        if (h.score >= _kMinRecallScore &&
+            !exchanges[h.chunk.chunkIndex].any((m) => shown.contains(m.id)))
+          h.chunk.chunkIndex,
+    ].take(recallExchanges).toList()
+      ..sort(); // oldest first
+    if (hits.isEmpty) return;
+    final picked = [for (final i in hits) ...exchanges[i]];
+    final text = StringBuffer('Earlier in this conversation:');
+    for (final m in picked) {
+      text.write('\n${m.role == ChatRole.user ? 'I said' : 'You said'}: '
+          '${_clip(m.text)}');
+    }
+    _recalls[turn] = _Recall(text.toString(), [for (final m in picked) m.id]);
+    _lastRecalled = List.unmodifiable(picked);
+    BitNetLog.log('session', 'recalled ${hits.length} earlier exchanges');
+  }
+
+  /// Lowest BM25 score worth recalling: about one word that is rare in the
+  /// conversation. Words that most exchanges use score lower.
+  static const double _kMinRecallScore = 0.8;
+
+  static const int _kRecallChars = 300;
+
+  static String _clip(String text) {
+    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length <= _kRecallChars
+        ? t
+        : '${t.substring(0, _kRecallChars).trimRight()}…';
+  }
+
+  static final RegExp _kWord = RegExp(r'[\p{L}\p{N}]+', unicode: true);
+
+  /// Words of [text] that say what it is about: any script, lowercased,
+  /// without the words every chat message uses.
+  static List<String> _recallTokens(String text) => [
+        for (final m in _kWord.allMatches(text.toLowerCase()))
+          if (m[0]!.length > 1 && !_kChatStopwords.contains(m[0])) m[0]!,
+      ];
+
+  static const Set<String> _kChatStopwords = {
+    'about', 'after', 'again', 'all', 'also', 'am', 'an', 'and', 'any',
+    'are', 'as', 'at', 'be', 'been', 'but', 'by', 'can', 'could', 'did',
+    'do', 'does', 'for', 'from', 'get', 'got', 'had', 'has', 'have', 'he',
+    'her', 'here', 'him', 'his', 'how', 'if', 'in', 'into', 'is', 'it',
+    'its', 'just', 'know', 'let', 'like', 'me', 'mine', 'more', 'much',
+    'my', 'no', 'not', 'now', 'of', 'ok', 'okay', 'on', 'one', 'or', 'our',
+    'please', 'remind', 'said', 'say', 'she', 'should', 'so', 'some',
+    'tell', 'than', 'thank', 'thanks', 'that', 'the', 'their', 'them',
+    'then', 'there', 'these', 'they', 'this', 'to', 'too', 'told', 'us',
+    'very', 'want', 'was', 'we', 'were', 'what', 'when', 'where', 'which',
+    'who', 'why', 'will', 'with', 'would', 'yes', 'you', 'your', 'yours',
+  };
+
+  /// Longest fact kept: "one short line each". A longer line is a message
+  /// copied whole (e.g. a list of 20 expenses), not a fact.
+  static const int _kMaxFactChars = 160;
+
+  /// Whether [fact] is worth keeping. Measured on BitNet 2B-4T, the model
+  /// also lists lines that are not facts about the user: a long message
+  /// copied whole, and the system prompt in the first person ("I am a
+  /// friendly finance assistant."), since some templates put the system
+  /// prompt in the first user turn.
+  bool _isUsefulFact(String fact) {
+    if (fact.length > _kMaxFactChars) return false;
+    final sys = _systemPrompt;
+    if (sys == null) return true;
+    final words = _recallTokens(fact);
+    if (words.isEmpty) return true;
+    final sysWords = _recallTokens(sys).toSet();
+    final shared = words.where(sysWords.contains).length;
+    return shared / words.length < 0.75;
   }
 
   /// Splits the model's fact list into facts, dropping bullets and the
@@ -847,25 +1261,59 @@ class BitNetSession {
   /// the window the model sees (with each reply exactly as generated, and
   /// by which model), [facts], and turns dropped but not yet summarised.
   /// Restore it with [BitNetSession.fromJson].
-  Map<String, Object?> toJson() => {
-        'format': jsonFormat,
-        'systemPrompt': _systemPrompt,
-        'transcript': [for (final m in _transcript) m.toJson()],
-        'window': [
-          for (final t in _history)
-            {
-              'role': t.role.name,
-              'text': t.content,
-              if (_generated[t] case final g?) ...{
-                'raw': g.text,
-                'model': g.modelId,
-              },
-            },
-        ],
-        'facts': List<String>.of(_facts),
-        'pendingDropped': [
-          for (final t in _dropped) {'role': t.role.name, 'text': t.content},
-        ],
+  ///
+  /// Called while a reply is being generated (e.g. the app is going to the
+  /// background), it saves the reply so far, marked
+  /// [ChatMessage.interrupted]; before the first word, the message itself is
+  /// marked, and left out of the window. Restored, the conversation is then
+  /// valid for the model either way.
+  Map<String, Object?> toJson() {
+    final window = [for (final t in _history) _windowEntry(t)];
+    var transcript = [for (final m in _transcript) m.toJson()];
+    final f = _inFlight;
+    if (f != null) {
+      final generated = _cutAtStopMarker(f.reply.toString(), f.engine);
+      final text = generated.trim();
+      if (text.isNotEmpty) {
+        window.add({
+          'id': f.replyId,
+          'role': ChatRole.assistant.name,
+          'text': text,
+          'raw': generated,
+          'model': f.engine.model.id,
+        });
+        transcript.add(ChatMessage(ChatRole.assistant, text, DateTime.now(),
+                id: f.replyId, interrupted: true)
+            .toJson());
+      } else {
+        window.removeWhere((w) => w['id'] == f.userMessage.id);
+        transcript = [
+          for (final m in _transcript)
+            (m.id == f.userMessage.id ? m._asInterrupted() : m).toJson(),
+        ];
+      }
+    }
+    return {
+      'format': jsonFormat,
+      'systemPrompt': _systemPrompt,
+      'transcript': transcript,
+      'window': window,
+      'facts': List<String>.of(_facts),
+      'pendingDropped': [
+        for (final t in _dropped) {'role': t.role.name, 'text': t.content},
+      ],
+    };
+  }
+
+  Map<String, Object?> _windowEntry(ChatTurn t) => {
+        'id': ?_turnIds[t],
+        'role': t.role.name,
+        'text': t.content,
+        if (_generated[t] case final g?) ...{
+          'raw': g.text,
+          'model': g.modelId,
+        },
+        if (_recalls[t] case final r?) 'recall': {'text': r.text, 'ids': r.ids},
       };
 
   void _restore(Map<String, Object?> json) {
@@ -884,9 +1332,14 @@ class BitNetSession {
         final m = (w as Map).cast<String, Object?>();
         final turn = ChatTurn(
             ChatRole.values.byName(m['role'] as String), m['text'] as String);
+        _turnIds[turn] = m['id'] as String?;
         final raw = m['raw'] as String?;
         final model = m['model'] as String?;
         if (raw != null && model != null) _generated[turn] = _Generated(raw, model);
+        if (m['recall'] case final Map r) {
+          _recalls[turn] = _Recall(
+              r['text'] as String, (r['ids'] as List).cast<String>().toList());
+        }
         _history.add(turn);
       }
       _facts.addAll((json['facts'] as List? ?? const []).cast<String>());
@@ -900,8 +1353,23 @@ class BitNetSession {
     } on ArgumentError catch (e) {
       throw FormatException('Malformed saved BitNetSession: $e');
     }
+    _closeUnansweredTurn();
     _capFacts();
     _applyGeneratedText();
+  }
+
+  /// A window saved by an earlier version while a reply was being generated
+  /// ends on the unanswered user message: the next message would follow it
+  /// directly. It is taken out of the window and marked interrupted.
+  void _closeUnansweredTurn() {
+    if (_history.isEmpty || _history.last.role != ChatRole.user) return;
+    final turn = _history.removeLast();
+    final id = _turnIds[turn];
+    final i = id != null
+        ? _transcript.lastIndexWhere((m) => m.id == id)
+        : _transcript.lastIndexWhere(
+            (m) => m.role == ChatRole.user && m.text == turn.content);
+    if (i != -1) _transcript[i] = _transcript[i]._asInterrupted();
   }
 
   /// Writes [toJson] to [store] now (also when [autoSave] is off). Throws
@@ -1030,6 +1498,11 @@ class BitNetSession {
       meta['ggufSha256'] == m.ggufSha256 &&
       meta['engineBackend'] == m.engineBackend.name &&
       meta['contextLength'] == m.contextLength;
+
+  /// Completes once every turn and operation queued so far has finished,
+  /// including the compaction that may follow a reply
+  /// ([compactAtFraction]).
+  Future<void> whenIdle() => _enqueue(() async {});
 
   /// Runs [fn] after every turn and operation queued before it.
   Future<T> _enqueue<T>(Future<T> Function() fn) {
@@ -1178,7 +1651,10 @@ class BitNetSession {
   }
 
   /// Stops the running generation (chat, extract, summarize or assist). Its
-  /// stream / Future completes with what was produced so far. No-op if idle.
-  Future<void> stop() =>
-      _engine?.cancelGeneration() ?? Future<void>.value();
+  /// stream / Future completes with what was produced so far; a chat reply
+  /// is kept, marked [ChatMessage.interrupted]. No-op if idle.
+  Future<void> stop() {
+    _inFlight?.stopped = true;
+    return _engine?.cancelGeneration() ?? Future<void>.value();
+  }
 }

@@ -22,6 +22,9 @@ class FakeEngine implements BitNetEngine {
   String? lastPrompt;
   GenerationOptions? lastOptions;
   final List<String> prompts = [];
+
+  /// The options of each generation, in the order of [prompts].
+  final List<GenerationOptions> optionsSeen = [];
   bool generatorTornDown = false;
   bool ranToCompletion = false;
   bool _loaded = true;
@@ -60,6 +63,7 @@ class FakeEngine implements BitNetEngine {
     lastPrompt = prompt;
     lastOptions = options;
     prompts.add(prompt);
+    optionsSeen.add(options);
     generatorTornDown = false;
     ranToCompletion = false;
     _cancel = false;

@@ -32,6 +32,10 @@ Options:
   --show               print the saved conversation and exit
   --no-snapshot        do not save / restore the KV cache
   --max-tokens <n>     reply length cap (default 512)
+  --recall <n>         earlier exchanges to bring back per message (default 0)
+  --compact-at <f>     compact between turns past this fraction of the
+                       context (default 0.8; "off": only when a message
+                       does not fit)
   --verbose            print the package's log to stderr
   --help               this text
 
@@ -51,6 +55,7 @@ Commands in the chat:
   /clear               start over (/clear keep  keeps the facts)
   /save                save the chat and the KV snapshot now
   /stats               context use and cache reuse of the last turn
+  /recalled            what the last message brought back (--recall)
   /models              list catalog models
   /model <id>          switch model, keeping the conversation
   /quit                save and exit (also Ctrl-D; Ctrl-C stops a reply)
@@ -80,10 +85,18 @@ Future<void> main(List<String> argv) async {
   final snapshots = !args.containsKey('no-snapshot');
   final maxTokens = int.tryParse(args['max-tokens'] ?? '') ?? 512;
   final options = GenerationOptions(maxNewTokens: maxTokens);
+  final recall = int.tryParse(args['recall'] ?? '0') ?? 0;
+  final compactAt = switch (args['compact-at']) {
+    null => 0.8,
+    'off' => null,
+    final f => double.tryParse(f) ?? 0.8,
+  };
 
   final session = await BitNetSession.open(
     store: store,
     systemPrompt: args['system'],
+    recallExchanges: recall,
+    compactAtFraction: compactAt,
     options: options,
   );
 
@@ -201,6 +214,12 @@ Future<void> main(List<String> argv) async {
             'in ${sw.elapsedMilliseconds} ms.');
       case '/stats':
         _printStats(session);
+      case '/recalled':
+        final r = session.lastRecalled;
+        stdout.writeln(r.isEmpty
+            ? '(nothing recalled for the last message)'
+            : r.map((m) => '${m.role == ChatRole.user ? 'you' : 'ai '}: '
+                '${_oneLine(m.text)}').join('\n'));
       case '/models':
         for (final m in BitNetCatalog.all) {
           stdout.writeln('${m.id == model!.id ? '*' : ' '} ${m.id.padRight(44)} '
@@ -258,11 +277,22 @@ Future<void> _turn(BitNetSession session, Stream<String> reply) async {
   final p = session.lastPromptStats;
   final u = session.contextUsage;
   final secs = sw.elapsedMilliseconds / 1000;
+  final recalled = session.lastRecalled.length;
   stderr.writeln('  [${p == null ? '' : 'prompt ${p.tokens} tok, ${p.reused} reused, '
       '${p.prefilled} processed · '}'
       'first text after ${firstMs ?? '-'} ms · ${secs.toStringAsFixed(1)} s total, '
       '$chunks chunks'
-      '${u == null ? '' : ' · context ${(u.fraction * 100).round()}% of budget'}]');
+      '${u == null ? '' : ' · context ${(u.fraction * 100).round()}% of budget'}'
+      '${recalled == 0 ? '' : ' · $recalled earlier messages recalled'}]');
+  // Compaction runs after the reply, while you read it; say when it did.
+  final between = Stopwatch()..start();
+  unawaited(session.whenIdle().then((_) {
+    if (between.elapsedMilliseconds < 200) return;
+    final u = session.contextUsage;
+    stderr.writeln('  [compacted between turns in '
+        '${(between.elapsedMilliseconds / 1000).toStringAsFixed(1)} s'
+        '${u == null ? '' : ' · context now ${(u.fraction * 100).round()}%'}]');
+  }));
 }
 
 void _printStats(BitNetSession session) {
@@ -289,7 +319,8 @@ void _printTranscript(BitNetSession session) {
   }
   for (final m in session.transcript) {
     final at = m.at.toIso8601String().substring(0, 19).replaceFirst('T', ' ');
-    stdout.writeln('[$at] ${m.role == ChatRole.user ? 'you' : 'ai '}: ${m.text}');
+    stdout.writeln('[$at] ${m.role == ChatRole.user ? 'you' : 'ai '}: ${m.text}'
+        '${m.interrupted ? ' [interrupted]' : ''}');
   }
 }
 
@@ -329,14 +360,12 @@ Future<BitNetEngine?> _loadEngine(
   }
   stderr.writeln('Loaded in ${sw.elapsedMilliseconds} ms.');
   sw.reset();
-  await session.attachEngine(engine, restoreSnapshot: false);
-  if (restoreSnapshot) {
-    final ok = await session.restoreSnapshot();
-    if (ok) {
-      stderr.writeln('KV snapshot restored in ${sw.elapsedMilliseconds} ms.');
-    } else if (session.transcript.isNotEmpty) {
-      stderr.writeln('No KV snapshot for this model: the first reply re-reads the window.');
-    }
+  final restored =
+      await session.attachEngine(engine, restoreSnapshot: restoreSnapshot);
+  if (restored) {
+    stderr.writeln('KV snapshot restored in ${sw.elapsedMilliseconds} ms.');
+  } else if (restoreSnapshot && session.transcript.isNotEmpty) {
+    stderr.writeln('No KV snapshot for this model: the first reply re-reads the window.');
   }
   return engine;
 }
@@ -363,7 +392,10 @@ String? _findModel(BitNetModelInfo model) {
 /// `--flag` and `--option value` arguments.
 Map<String, String?> _parse(List<String> argv) {
   const flags = {'help', 'show', 'no-snapshot', 'verbose'};
-  const options = {'model', 'model-file', 'store', 'system', 'say', 'max-tokens'};
+  const options = {
+    'model', 'model-file', 'store', 'system', 'say', 'max-tokens', 'recall',
+    'compact-at',
+  };
   final out = <String, String?>{};
   for (var i = 0; i < argv.length; i++) {
     final a = argv[i];

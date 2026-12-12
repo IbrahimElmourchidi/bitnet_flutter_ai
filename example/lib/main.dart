@@ -86,6 +86,9 @@ class _HomePageState extends State<HomePage> {
     final session = await BitNetSession.open(
       systemPrompt:
           'You are a helpful, concise assistant running fully on-device.',
+      // Bring back up to 2 earlier exchanges about the same thing, once
+      // they are no longer in the model's window.
+      recallExchanges: 2,
     );
     if (!mounted) return;
     _lifecycle = session.watchAppLifecycle();
@@ -564,7 +567,15 @@ class _ChatTabState extends State<_ChatTab>
     super.build(context); // required by AutomaticKeepAliveClientMixin
     final session = widget.session;
     if (session == null) return const _NotReady();
-    final messages = session.transcript;
+    var messages = session.transcript;
+    // The message being answered is already in the transcript; it is shown
+    // by the pending bubble until the reply is done.
+    if (_pending != null &&
+        messages.isNotEmpty &&
+        messages.last.role == ChatRole.user &&
+        messages.last.text == _pending) {
+      messages = messages.sublist(0, messages.length - 1);
+    }
     final usage = session.contextUsage;
     final extra = (_pending != null ? 2 : 0) + (_error != null ? 1 : 0);
     return Column(children: [
@@ -605,8 +616,14 @@ class _ChatTabState extends State<_ChatTab>
             if (i < messages.length) {
               final m = messages[i];
               return _Bubble(
+                  key: ValueKey(m.id),
                   role: m.role == ChatRole.user ? 'user' : 'assistant',
-                  body: m.text);
+                  body: m.text,
+                  note: !m.interrupted
+                      ? null
+                      : m.role == ChatRole.user
+                          ? 'Not answered: the app closed first. Tap ↻ to ask again.'
+                          : 'Reply cut off.');
             }
             final k = i - messages.length;
             if (_pending != null && k == 0) {
@@ -1286,7 +1303,10 @@ class _Kv extends StatelessWidget {
 class _Bubble extends StatelessWidget {
   final String role;
   final String body;
-  const _Bubble({required this.role, required this.body});
+
+  /// A line under the text, e.g. that the reply was cut off.
+  final String? note;
+  const _Bubble({super.key, required this.role, required this.body, this.note});
   @override
   Widget build(BuildContext context) {
     final isUser = role == 'user';
@@ -1303,7 +1323,19 @@ class _Bubble extends StatelessWidget {
           color: bg,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: SelectableText(body),
+        child: note == null
+            ? SelectableText(body)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SelectableText(body),
+                  const SizedBox(height: 4),
+                  Text(note!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontStyle: FontStyle.italic)),
+                ],
+              ),
       ),
     );
   }

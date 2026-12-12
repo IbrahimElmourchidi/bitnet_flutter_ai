@@ -164,7 +164,8 @@ void main() {
     test('drops the oldest turns when the prompt would overflow', () async {
       // 1 token per character; context 4096, reply reserve 512 → 3584 budget.
       final engine = FakeEngine(reply: 'ok', tokenCounter: (t) => t.length);
-      final session = BitNetSession(engine: engine);
+      // No compaction between turns: this is the turn that does not fit.
+      final session = BitNetSession(engine: engine, compactAtFraction: null);
       final big = 'x' * 1500;
       await session.chat('$big 1').toList();
       await session.chat('$big 2').toList();

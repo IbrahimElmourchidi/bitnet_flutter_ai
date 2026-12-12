@@ -7,7 +7,7 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ---
 
-## 0.4.0-beta.1 — Unreleased
+## 0.4.0-beta.1 — 2026-12-12
 
 ### Long-running, persistent chat
 
@@ -71,6 +71,71 @@ Changed (breaking):
   cannot load a model until they are rebuilt on a Mac. See
   [ios/WORK_LEFT.md](ios/WORK_LEFT.md) for the steps and the device checks
   still to do.
+
+### Memory for long chats
+
+Ideas adapted from the DeepSeek Harness design notes (compaction between
+turns, prefix-reusing summaries, recall of compacted history, message ids,
+closing an interrupted turn on resume).
+
+Added:
+
+- **Compaction between turns** (`compactAtFraction`, default 0.8). After a
+  reply, a window past 80% of the prompt budget is compacted at once, its
+  facts listed, and the shorter window read into the KV cache, while the user
+  reads the reply. The next message no longer waits for it. The same runs
+  after `attachEngine` (e.g. a model with a smaller context), and
+  `attachEngine(engine, prewarm: true)` reads the window into the cache when
+  no snapshot was restored. `compact()` now also reads the window into the
+  cache. `whenIdle()` waits for this work. `contextUsage` is measured after
+  every reply and compaction. Measured on Linux with BitNet 2B-4T, a 22-turn
+  chat of long messages (48-token replies):
+  compacting on the turn that no longer fits made message 21 wait **69.3 s**
+  for its first word (2,335 tokens processed again). Compacting between
+  turns did the same work in the 40 s after reply 16, and no message waited
+  more than 8.8 s (the next one reused 1,978 of its 2,130 prompt tokens).
+  `compactAtFraction: null` keeps the previous behaviour.
+- **Recall** (`recallExchanges`, default 0: off). Each new message brings back
+  up to N earlier exchanges that left the window and share a rare word with
+  it (BM25 over the transcript), placed before the message. Measured on
+  BitNet 2B-4T: six turns after "My dog is called Biscuit and he is four
+  years old." left the window, "How old is my dog?" got "Your dog, Biscuit,
+  is four years old." with recall, and "I can't determine your dog's age"
+  without. `lastRecalled` shows what was brought back.
+- **Message ids.** `ChatMessage.id` is unique and kept across save and
+  restore; window entries carry it too, so `undoLastExchange()` /
+  `regenerate()` remove exactly that exchange.
+- **`ChatMessage.interrupted`.** A reply stopped by the user (stream
+  cancelled, `stop()`) is kept and marked.
+- `attachEngine()` returns whether a KV snapshot was restored.
+- Command-line chat: `--recall <n>`, `--compact-at <fraction|off>` and
+  `/recalled`; it reports when it compacted between turns.
+- Example app: recall is on (`recallExchanges: 2`), list items are keyed by
+  `ChatMessage.id`, and interrupted messages say so.
+
+Changed:
+
+- **Facts are listed from the chat's warm cache.** The request is asked as
+  the turn after the dropped turns, in the chat's cache slot, so the model
+  reads only the request (271 of 320 prompt tokens reused in the measured
+  chat) and sees the whole exchanges, not only the user's lines. In two
+  measured chats it listed every fact the user gave (the previous prompt
+  once lost "I live in Cairo with my wife and two kids"), and after
+  compaction the model answered questions about them from the facts alone.
+  The facts are written in the user's words ("My name is Sara."); the facts
+  header in the system prompt now says that "I" and "my" mean the user.
+  Listed lines longer than 160 characters, or mostly repeating the system
+  prompt, are dropped: the 2B model sometimes lists both.
+
+Fixed:
+
+- **A save during a reply left an unanswered message.** `save()` while a
+  reply was being generated (what the lifecycle handler does when the app is
+  backgrounded) stored the user's message without a reply; after a restart
+  the next message followed it directly, two user turns in a row. Now the
+  reply so far is saved, marked `interrupted`; before its first word, the
+  message is marked and left out of the window. Chats saved by the earlier
+  code are repaired when read.
 
 ### Chat history re-prefill fixes (ABI v3)
 

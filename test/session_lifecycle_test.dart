@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bitnet_flutter_ai/bitnet_flutter_ai.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,9 +13,13 @@ void main() {
       final session = BitNetSession(engine: engine);
 
       final seen = StringBuffer();
-      final sub = session.chat('Hi').listen(seen.write);
-      // Let a token or two through, then walk away like a disposed widget.
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final first = Completer<void>();
+      final sub = session.chat('Hi').listen((t) {
+        seen.write(t);
+        if (!first.isCompleted) first.complete();
+      });
+      // Let a token through, then walk away like a disposed widget.
+      await first.future;
       await sub.cancel();
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
@@ -28,6 +34,7 @@ void main() {
       expect(session.history[1].role, ChatRole.assistant);
       expect(session.history[1].content, isNotEmpty);
       expect(session.history[1].content, seen.toString().trim());
+      expect(session.transcript.last.interrupted, isTrue);
     });
 
     test('cancelling before any token rolls the user turn back', () async {
@@ -155,15 +162,25 @@ void main() {
       engine.reply = '- Name: Sara\n- Income: None\n- Goals: Not provided\n';
       await session.chat('turn 4').toList();
       expect(engine.prompts, hasLength(5));
-      expect(engine.prompts[3], contains('- My name is Sara.\n- turn 2'));
-      expect(engine.prompts[3], isNot(contains('Be brief.')));
-      expect(engine.prompts[3], isNot(contains('ok')),
-          reason: "only the user's messages are summarised");
+      // The request is asked after the dropped turns, as they opened the
+      // last chat prompt, in the chat's cache slot: the KV cache already
+      // holds everything before the request.
+      expect(
+          engine.prompts[3],
+          startsWith('Human: Be brief.\n\nMy name is Sara.<|eot_id|>'
+              'BITNETAssistant:ok<|eot_id|>Human: turn 2<|eot_id|>'
+              'BITNETAssistant:ok<|eot_id|>Human: List every fact I told you'));
+      expect(engine.prompts[2], startsWith(engine.prompts[3].substring(
+          0, engine.prompts[3].indexOf('Human: List'))));
+      expect(engine.prompts[3], isNot(contains('turn 3')),
+          reason: 'only the dropped turns are summarised');
+      expect(engine.optionsSeen[3].cacheSlot, engine.optionsSeen[2].cacheSlot);
       expect(session.memory, 'Name: Sara');
       expect(
           engine.prompts[4],
           contains('Be brief.\n\n'
-              'Facts the user shared earlier in this conversation:\n'
+              'Facts the user shared earlier in this conversation '
+              '("I" and "my" mean the user):\n'
               '- Name: Sara'));
 
       // No drop on the next turn: no extra generation, same facts.

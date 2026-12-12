@@ -11,7 +11,7 @@ Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.
 | Platform | Status |
 |---|---|
 | Android (arm64-v8a / x86\_64) | Working — prebuilt `.so` shipped in `jniLibs/`; verified on the emulator |
-| iOS (arm64 device + simulator) | Prebuilt `.xcframework` shipped in `ios/Frameworks/` (needs the ABI v3 rebuild on a Mac — see [iOS](#ios)) |
+| iOS (arm64 device + simulator) | Prebuilt `.xcframework` shipped in `ios/Frameworks/` (needs the ABI v4 rebuild on a Mac — see [iOS](#ios)) |
 | Linux (x86\_64) | Working — verified end-to-end |
 | Web (desktop Chrome / Firefox) | Working — build with `tool/build_web.sh` (single-threaded, ~1–2 tok/s; desktop only; bitnet.cpp backend only) |
 | macOS (arm64 / x86\_64) | Planned — native build required |
@@ -194,7 +194,7 @@ closed and the user switching models.
 
 | | What | Size |
 |---|---|---|
-| `transcript` | Every message, with its time, for your UI. Never compacted. | Text |
+| `transcript` | Every message, with a stable `id` and its time, for your UI. Never compacted. | Text |
 | `history` | The window of recent turns the model reads. | Text |
 | `facts` | What the user said about themselves in turns that left the window. | Text |
 | KV snapshot | The model's processed state of the window, so a restored chat does not have to be read again. | ~75–115 KB per token |
@@ -206,8 +206,31 @@ carries those facts after the system prompt.
 
 Each turn sends the window again, and the engine reuses the part it has
 already processed (its KV cache), so a turn only processes the new message.
-A compaction changes the start of the prompt, so the turn after it processes
-the whole window again. Compacting in blocks pays that once per block.
+A compaction changes the start of the prompt, so the whole window has to be
+processed again. Compacting in blocks pays that once per block, and by default
+it is paid **right after a reply, while the user reads it**: once the window
+passes `compactAtFraction` (80%) of the context, it is compacted, its facts
+listed, and the shorter window read into the KV cache before the next message
+arrives. A message sent meanwhile waits for it; `whenIdle()` completes when it
+is done. Facts are listed as the turn after the dropped turns, in the chat's
+own cache slot, so the model only reads the request, not those turns again.
+
+With `recallExchanges`, each new message also brings back the earlier
+exchanges about the same thing (a keyword match over the transcript) once
+they have left the window. The model then knows things the facts do not
+keep, including its own earlier answers:
+
+```dart
+final session = await BitNetSession.open(engine: engine, recallExchanges: 2);
+// Long after "My dog is called Biscuit and he is four years old." left the
+// window:
+await session.chat('How old is my dog?').join();
+// → "Your dog, Biscuit, is four years old."  (without recall: "I can't know")
+session.lastRecalled;   // the messages it brought back
+```
+
+The recalled text becomes part of that turn in the window, so later turns
+reuse it from the cache; it takes window space until it is compacted.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -215,6 +238,8 @@ the whole window again. Compacting in blocks pays that once per block.
 | `trimHistoryTo` | half of it | Entries left after a count-based compaction |
 | `compactToFraction` | 0.5 | When the prompt would not leave room for the reply, drop old exchanges until it is at most this fraction of the budget |
 | `summarizeDroppedTurns` | `true` | Keep the facts from dropped turns (one extra generation per compaction) |
+| `compactAtFraction` | 0.8 | After a reply, compact a window past this fraction of the budget at once, and read the result into the cache. `null`: only on the turn that does not fit |
+| `recallExchanges` | 0 (off) | Earlier exchanges, out of the window, brought back with each message |
 | `maxFacts` | 24 | Oldest facts go first |
 | `maxTranscriptEntries` | `null` (no limit) | Cap on the stored transcript |
 
@@ -252,6 +277,12 @@ await session.persist();          // save() + saveSnapshot()
 await session.handleAppLifecycle(state);
 ```
 
+A save while a reply is being generated (the app going to the background
+mid-reply) stores the reply so far with `ChatMessage.interrupted` set; if no
+word was generated yet, the message itself is marked and left out of the
+model's window. Show it, e.g. with a retry button (`regenerate()` asks it
+again).
+
 `attachEngine` (and `open` with an engine) restores the snapshot when it was
 saved for the same model file. Measured on Linux, BitNet 2B-4T, a restored
 8-turn chat (502 tokens): the first reply started after **0.37 s with the
@@ -271,8 +302,11 @@ await session.attachEngine(engine);        // same chat, new model's template
 ```
 
 Past replies are rendered in the new model's chat template, and the window is
-re-fitted to its context on the next turn. A snapshot is only loaded for the
-model that wrote it.
+re-fitted to its context: right after `attachEngine` when it is over
+`compactAtFraction` of the new model's budget. A snapshot is only loaded for
+the model that wrote it. `attachEngine(engine, prewarm: true)` also reads the
+window into the cache when no snapshot was restored, so the first reply does
+not wait for it.
 
 ### Clearing and editing
 
@@ -283,9 +317,11 @@ await session.undoLastExchange();       // remove the last message + reply
 session.regenerate();                   // ask the last message again (a Stream)
 session.addFact('Prefers short answers');
 session.removeFact('...');
-await session.compact();                // compact now (e.g. while idle)
-session.contextUsage;                   // ContextUsage(1840 / 3584 tokens)
+await session.compact();                // compact now, and read the window into the cache
+await session.whenIdle();               // wait for queued work (e.g. compaction after a reply)
+session.contextUsage;                   // ContextUsage(1840 / 3584 tokens), after each reply
 session.lastPromptStats;                // PromptStats(241 tokens, 227 reused)
+session.transcript.last.id;             // stable key for a list item
 ```
 
 ### Web
@@ -315,9 +351,11 @@ without the app. On Linux, after building the native libraries:
 ```
 
 It saves the chat after every turn and the KV snapshot on exit, and prints
-how much of each prompt was reused. Commands include `/history`, `/window`,
-`/facts`, `/undo`, `/retry`, `/compact`, `/clear`, `/stats`, and `/model <id>`
-for switching models mid-chat. It finds the GGUF in `$BITNET_MODEL_DIR`,
+how much of each prompt was reused and when it compacted between turns.
+`--recall <n>` turns on recall, `--compact-at <fraction|off>` sets
+`compactAtFraction`. Commands include `/history`, `/window`, `/facts`,
+`/undo`, `/retry`, `/compact`, `/clear`, `/stats`, `/recalled`, and
+`/model <id>` for switching models mid-chat. It finds the GGUF in `$BITNET_MODEL_DIR`,
 `~/.local/share/bitnet_flutter_ai`, or where the example app downloaded it.
 `--model-file` overrides that.
 
@@ -356,17 +394,19 @@ own slots. The first `TokenEvent` of a generation carries `PromptStats`
 |---|---|
 | `BitNetSession.open({engine, store, autoSave: true, ...})` | The app's chat, restored from `store` (default: `ChatStore.platformDefault()`). |
 | `BitNetSession({engine, store, autoSave, ...})` / `.fromJson(json, ...)` / `toJson()` | New / restored session; JSON of the conversation. |
-| `chat(message)` | Streams a reply; the window is compacted in blocks (`maxHistoryTurns`, `compactToFraction`). |
+| `chat(message)` | Streams a reply; the window is compacted in blocks, right after a reply by default (`compactAtFraction`, `compactToFraction`, `maxHistoryTurns`). |
 | `extract(text, shape:, instructions:, examples:, today:)` | Grammar-constrained JSON + `ExtractResult.confidence` / `fieldConfidence`. |
 | `summarize(text, style:)` / `assist(question, context:)` | Stateless one-shots. |
 | `stop()` | Cancels the running generation. |
-| `engine`, `attachEngine(engine)`, `detachEngine()` | Switch models without losing the conversation. |
-| `transcript`, `history`, `facts` / `memory` | Everything said; what the model sees; what it remembers. |
+| `engine`, `attachEngine(engine, {prewarm})`, `detachEngine()` | Switch models without losing the conversation. |
+| `transcript`, `history`, `facts` / `memory` | Everything said (`ChatMessage`: `id`, `interrupted`); what the model sees; what it remembers. |
+| `recallExchanges`, `lastRecalled` | Bring back earlier exchanges that left the window. |
+| `whenIdle()` | Completes when queued turns and compaction are done. |
 | `clear({keepFacts})`, `undoLastExchange()`, `regenerate()`, `compact()` | Edit the conversation. |
 | `addFact()`, `removeFact()`, `setSystemPrompt()` | Edit what the model is told. |
 | `save()`, `persist()`, `saveSnapshot()`, `restoreSnapshot()` | Write the chat / the KV snapshot. |
 | `watchAppLifecycle()`, `handleAppLifecycle(state)` | Persist when the app goes to the background (Flutter). |
-| `lastPromptStats`, `contextUsage` | Cache reuse and context use of the last turn. |
+| `lastPromptStats`, `contextUsage` | Cache reuse of the last turn; context use after the last reply or compaction. |
 
 ### Model catalog
 
@@ -533,7 +573,7 @@ podspec. `bitnet_bridge.xcframework`
 is a static archive merged with llama/ggml, resolved at runtime through
 `DynamicLibrary.process()`; `prism_bridge.xcframework` is a self-contained
 dynamic framework, resolved through `DynamicLibrary.open(path)`. Rebuild them
-whenever the C ABI changes — **this version (ABI v3) needs a rebuild**; until
+whenever the C ABI changes — **this version (ABI v4) needs a rebuild**; until
 then the engine refuses the old frameworks with a `BitNetLibraryLoadException`. Requires
 macOS with Xcode + cmake + ninja + libtool/lipo:
 
@@ -597,7 +637,7 @@ BitNetSession              — chat / extract / summarize / assist (prompt templ
  └── BitNetEngine (interface; generations are queued, never interleaved)
       ├── NativeEngine     — Android / iOS / desktop
       │    ├── Isolate      background worker (UI never blocks)
-      │    └── NativeLibrary  dart:ffi → bn_* C ABI v3 (ffigen bindings)
+      │    └── NativeLibrary  dart:ffi → bn_* C ABI v4 (ffigen bindings)
       │         ├── bitnet_bridge.cc ─┐  shared core: native/bn_core.inc
       │         └── prism_bridge.cc  ─┘  (sampling, grammar, KV reuse per
       │                                    cache slot, abort)
