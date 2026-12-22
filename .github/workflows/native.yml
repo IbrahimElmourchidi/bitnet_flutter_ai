@@ -1,6 +1,6 @@
 # Builds the native libraries on every platform the package supports, iOS
 # included, so no Mac is needed. Runs by hand (Actions → Native libraries →
-# Run workflow) and when the native code changes on main or a feat/ branch.
+# Run workflow) and when the native code changes on main.
 #
 # Each job uploads its files as an artifact laid out like the repository:
 # download them, unzip over the checkout, run the tests, commit. (The wildcard in
@@ -10,7 +10,7 @@ name: Native libraries
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
     paths:
       - 'native/**'
       - 'tool/**'
@@ -43,8 +43,9 @@ jobs:
           for d in ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework; do
             ls -l "$d/prism_bridge"
             plutil -extract MinimumOSVersion raw "$d/Info.plist"
-            codesign -dv "$d/prism_bridge"
           done
+          # The simulator only loads signed code; Xcode signs the device one.
+          codesign -v ios/Frameworks/prism_bridge.xcframework/*simulator/prism_bridge.framework/prism_bridge
       - uses: actions/upload-artifact@v4
         with:
           name: ios

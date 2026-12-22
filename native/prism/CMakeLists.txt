@@ -24,6 +24,11 @@ set(LLAMA_BUILD_COMMON  OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL          OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE         OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP         OFF CACHE BOOL "" FORCE)
+# The bridge runs on the CPU only (n_gpu_layers = 0). On Apple these are on by
+# default and would only make the library larger.
+set(GGML_METAL          OFF CACHE BOOL "" FORCE)
+set(GGML_BLAS           OFF CACHE BOOL "" FORCE)
+set(GGML_ACCELERATE     OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # CPU baseline, so one binary runs on every CPU it is meant for:
