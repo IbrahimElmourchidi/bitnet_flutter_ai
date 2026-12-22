@@ -3,7 +3,7 @@
 # By default this only tells Flutter to copy the prebuilt libraries in this
 # folder into the app's lib/ directory: nothing to install or configure. They
 # need an x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015) and
-# glibc 2.38 or later (Ubuntu 24.04, Debian 13). Rebuild them for anything
+# glibc 2.34 or later (Ubuntu 22.04, Debian 12). Rebuild them for anything
 # else with tool/build_linux.sh and tool/build_linux_prism.sh.
 #
 # To link against your own bitnet.cpp build instead, set BITNET_LLAMA_PREFIX
