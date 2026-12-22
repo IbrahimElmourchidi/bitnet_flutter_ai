@@ -63,6 +63,19 @@ build_slice () {
         echo "ERROR: prism_bridge.framework not produced in $build_dir" >&2
         exit 1
     fi
+    # CMake leaves these empty or out, and the App Store rejects an app with
+    # such a framework in it.
+    local plist="$build_dir/prism_bridge.framework/Info.plist"
+    local platform=iPhoneOS
+    [[ "$sysroot" == iphonesimulator ]] && platform=iPhoneSimulator
+    plutil -replace MinimumOSVersion           -string "$IOS_DEPLOY"    "$plist"
+    plutil -replace CFBundleSupportedPlatforms -json "[\"$platform\"]" "$plist"
+    plutil -replace CFBundleName               -string prism_bridge    "$plist"
+    plutil -replace CFBundleShortVersionString -string 1.0             "$plist"
+    plutil -replace CFBundleVersion            -string 1               "$plist"
+    plutil -remove  CFBundleIconFile                                   "$plist" || true
+    plutil -lint "$plist"
+
     # Drop the local symbols (more than half of the file); the exported bn_*
     # functions stay. strip renews the ad-hoc signature it breaks.
     xcrun strip -x "$build_dir/prism_bridge.framework/prism_bridge"

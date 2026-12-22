@@ -40,6 +40,11 @@ jobs:
             echo "$n  $f"
             [ "$n" = 18 ]
           done
+          for d in ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework; do
+            ls -l "$d/prism_bridge"
+            plutil -extract MinimumOSVersion raw "$d/Info.plist"
+            codesign -dv "$d/prism_bridge"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ios
