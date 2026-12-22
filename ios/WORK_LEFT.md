@@ -10,9 +10,9 @@ Working notes for the next session on a Mac. Status on 2026-12-22, at
   Each slice exports 18 `bn_*` functions.
 - The "iOS simulator test" workflow (`.github/workflows/ios_test.yml`) builds
   the example app with Swift Package Manager and with CocoaPods, and downloads,
-  loads and chats with a model of both backends. That passed with CocoaPods on
-  2026-12-22 (commit f662d12), and a release build for a real iPhone keeps all
-  18 functions of both libraries. See the Actions tab for the latest run.
+  loads and chats with a model of both backends. It also checks that a release
+  build for a real iPhone keeps all 18 functions of both libraries. Both passed
+  on 2026-12-22 (commit 90ff327). See the Actions tab for the latest run.
 - The simulator does not report available RAM, so `availableRamBytes` is null
   there. Check on a device that it is not.
 - Nothing has run on a physical iPhone.

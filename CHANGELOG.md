@@ -54,9 +54,10 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ### Fixed
 
-- **`temperature` works with BitNet models.** It was ignored: every value above
-  0 gave the same text, and `topP: 1` always picked the most likely token. Chats
-  at the default 0.7 now stay closer to the model's best answer than before.
+- **`temperature` works with BitNet models.** It was ignored: with the same seed,
+  every value above 0 gave the same text, and `topP: 1` always picked the most
+  likely token. Chats at the default 0.7 now stay closer to the model's best
+  answer than before.
 - **License notices.** The notices of bitnet.cpp, llama.cpp and the LLVM runtime
   were missing from apps. They are in `THIRD_PARTY_LICENSES`, and Flutter adds
   them to the app's license page. The README lists what is under which license.
