@@ -63,6 +63,8 @@ inline void kv_clear(BnContext* bn);
 inline bool kv_defrag(BnContext* bn);
 inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat);
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf);
+// This llama.cpp's "dist" sampler computes the probabilities itself.
+inline void add_probabilities(llama_sampler* /*chain*/) {}
 inline void free_model(llama_model* m) { llama_model_free(m); }
 }  // namespace bnapi
 

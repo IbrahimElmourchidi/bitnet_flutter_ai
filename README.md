@@ -754,6 +754,36 @@ Please open an issue before sending a large PR so we can align on scope.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+This package is MIT: see [LICENSE](LICENSE). The code it is built on also allows
+commercial and closed-source apps:
+
+| Part | License |
+|---|---|
+| bitnet.cpp, llama.cpp, ggml, PrismML's fork | MIT |
+| LLVM runtime (`libomp`, `libc++`) inside the Android and web libraries | Apache-2.0 with LLVM exceptions |
+| GCC runtime (`libstdc++`, `libgcc`) inside the Linux libraries | GPL-3.0 with the GCC Runtime Library Exception, which puts no conditions on your app |
+| Dart dependencies | BSD-3-Clause |
+
+These licenses ask you to pass on their notices. They are in
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES), and Flutter adds them to your
+app's license page (`showLicensePage`) by itself.
+
+**Models have their own licenses.** They are not part of this package; your app
+downloads them. `model.license` says which one applies:
+
+- BitNet b1.58 2B-4T, the default: MIT. Ternary Bonsai: Apache-2.0.
+- Falcon3 and Falcon-E: the
+  [Falcon LLM license](https://falconllm.tii.ae/falcon-terms-and-conditions.html).
+  It is free of charge, and requires you to follow its acceptable use policy.
+
+`BitNet.start()` may choose a Falcon model on a phone that is too small or slow
+for the default. To use MIT models only, choose the model yourself:
+
+```dart
+final device = await DeviceProfile.current();
+final model = device.recommendedModel(
+  from: BitNetCatalog.all.where((m) => m.license == 'MIT'),
+); // null when none fits this device
+```
 
 Published by [utanium.org](https://pub.dev/publishers/utanium.org/packages).

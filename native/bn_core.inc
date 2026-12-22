@@ -248,6 +248,7 @@ static llama_sampler* bn_build_chain(const BnContext* bn, const BnSamplingParams
         if (p.top_k > 0) llama_sampler_chain_add(chain, llama_sampler_init_top_k(p.top_k));
         if (p.top_p < 1.0f) llama_sampler_chain_add(chain, llama_sampler_init_top_p(p.top_p, 1));
         llama_sampler_chain_add(chain, llama_sampler_init_temp(p.temperature));
+        bnapi::add_probabilities(chain);  // or temperature has no effect
         llama_sampler_chain_add(chain, llama_sampler_init_dist(p.seed));
     }
     return chain;

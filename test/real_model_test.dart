@@ -85,6 +85,32 @@ void main() {
     expect(second.fieldConfidence.keys, _transaction.fields.keys);
   }, skip: skip, timeout: const Timeout(Duration(minutes: 5)));
 
+  test('temperature changes the draw', () async {
+    Future<String> run(double temperature, int seed, {double topP = 0.95}) async {
+      await engine.clearCache(0);
+      return engine
+          .generate('Once upon a time, there was a',
+              options: GenerationOptions(
+                  maxNewTokens: 16,
+                  temperature: temperature,
+                  topP: topP,
+                  seed: seed))
+          .join();
+    }
+
+    final greedy = await run(0, 1);
+    final cold = [for (final seed in [1, 2, 3]) await run(0.001, seed)];
+    final hot = [for (final seed in [1, 2, 3]) await run(1.5, seed)];
+    final hotNoTopP = [for (final seed in [1, 2, 3]) await run(1.5, seed, topP: 1)];
+    // ignore: avoid_print
+    print('greedy: $greedy\ncold: $cold\nhot: $hot\nhot, topP 1: $hotNoTopP');
+    // Close to 0 the most likely token wins whatever the seed.
+    expect(cold, everyElement(greedy));
+    // Far from 0 the seed decides.
+    expect(hot.toSet(), hasLength(greaterThan(1)));
+    expect(hotNoTopP.toSet(), hasLength(greaterThan(1)));
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 5)));
+
   test('cancelGeneration stops a long generation promptly', () async {
     final sw = Stopwatch()..start();
     final text = session

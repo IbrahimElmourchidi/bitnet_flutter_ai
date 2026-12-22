@@ -38,6 +38,10 @@ dev_dependencies:
   jnigen: ^1.0.1
 
 flutter:
+  # Notices of the code inside the prebuilt libraries. Flutter adds them to the
+  # licence page of every app that uses the package.
+  licenses:
+    - THIRD_PARTY_LICENSES
   plugin:
     platforms:
       android:

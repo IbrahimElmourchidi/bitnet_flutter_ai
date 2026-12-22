@@ -64,6 +64,7 @@ inline void kv_clear(BnContext* bn);
 inline bool kv_defrag(BnContext* bn);
 inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat);
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf);
+inline void add_probabilities(llama_sampler* chain);
 inline void free_model(llama_model* m) { llama_free_model(m); }
 }  // namespace bnapi
 
@@ -122,6 +123,14 @@ inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat) {
 
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf) {
     return llama_sampler_init_grammar(bn->model, gbnf, "root");
+}
+
+inline void add_probabilities(llama_sampler* chain) {
+    // This llama.cpp's "dist" sampler draws from the candidates' probabilities
+    // but never computes them, and "temp" only changes the logits. Without this
+    // step it uses what top-p left behind, from before the temperature, or
+    // zeros when top-p is off.
+    llama_sampler_chain_add(chain, llama_sampler_init_softmax());
 }
 }  // namespace bnapi
 
