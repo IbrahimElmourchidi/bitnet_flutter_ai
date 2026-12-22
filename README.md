@@ -675,7 +675,7 @@ build, and put the result where the package ships it:
 |---|---|---|
 | `tool/build_android.sh`, `tool/build_android_prism.sh` | Linux, macOS + NDK | `android/src/main/jniLibs/<abi>/` |
 | `tool/build_linux.sh`, `tool/build_linux_prism.sh` | Linux | `linux/` |
-| `tool/build_ios.sh`, `tool/build_ios_prism.sh` | macOS + Xcode | `ios/Frameworks/` |
+| `tool/build_ios.sh`, `tool/build_ios_prism.sh` | macOS + Xcode | `ios/bitnet_flutter_ai/Frameworks/` |
 | `tool/build_web.sh` | Linux, macOS + Emscripten | `example/web/` |
 
 ```bash

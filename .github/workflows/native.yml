@@ -34,22 +34,22 @@ jobs:
       - run: ./tool/build_ios_prism.sh
       - name: Check the exports
         run: |
-          for f in ios/Frameworks/bitnet_bridge.xcframework/*/libbitnet_bridge.a \
-                   ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework/prism_bridge; do
+          for f in ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework/*/libbitnet_bridge.a \
+                   ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework/prism_bridge; do
             n=$(nm -gU "$f" 2>/dev/null | grep -o ' _bn_[a-z_]*' | sort -u | wc -l | tr -d ' ')
             echo "$n  $f"
             [ "$n" = 18 ]
           done
-          for d in ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework; do
+          for d in ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework; do
             ls -l "$d/prism_bridge"
             plutil -extract MinimumOSVersion raw "$d/Info.plist"
           done
           # The simulator only loads signed code; Xcode signs the device one.
-          codesign -v ios/Frameworks/prism_bridge.xcframework/*simulator/prism_bridge.framework/prism_bridge
+          codesign -v ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework/*simulator/prism_bridge.framework
       - uses: actions/upload-artifact@v4
         with:
           name: ios
-          path: io*/Frameworks/*.xcframework
+          path: io*/bitnet_flutter_ai/Frameworks/*.xcframework
           if-no-files-found: error
 
   android:

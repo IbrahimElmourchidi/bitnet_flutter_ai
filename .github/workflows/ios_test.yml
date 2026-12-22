@@ -1,5 +1,5 @@
 # Runs the package on an iOS simulator with real models, one per native
-# backend, using the xcframeworks committed in ios/Frameworks/.
+# backend, using the xcframeworks committed in ios/bitnet_flutter_ai/Frameworks/.
 name: iOS simulator test
 
 on:
@@ -20,9 +20,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  simulator:
+  test:
+    name: ${{ matrix.packages }}
     runs-on: macos-15
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two ways a Flutter app can include an iOS plugin.
+        packages: [swift-package-manager, cocoapods]
     steps:
       - uses: actions/checkout@v4
       - name: Install Flutter
@@ -30,6 +36,8 @@ jobs:
           git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter precache --ios && flutter --version
+      - if: matrix.packages == 'cocoapods'
+        run: flutter config --no-enable-swift-package-manager
       - name: Boot a simulator
         run: |
           udid=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 |
@@ -37,9 +45,24 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid"
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Device interop and library loading
+      - name: Device interop
         working-directory: example
         run: flutter test integration_test/on_device_test.dart -d "$SIMULATOR" -r expanded
       - name: Download, load and chat with both backends
+        if: ${{ !cancelled() }}
         working-directory: example
         run: flutter test integration_test/download_and_chat_test.dart -d "$SIMULATOR" -r expanded
+      # What the simulator cannot show: that a release build for a real iPhone
+      # still has the functions Dart looks up by name.
+      - name: Release build keeps the native functions
+        if: ${{ !cancelled() }}
+        working-directory: example
+        run: |
+          flutter build ios --release --no-codesign
+          app=build/ios/iphoneos/Runner.app
+          exports () { xcrun dyld_info -exports "$1" | grep -oE '_bn_[a-z_]+' | sort -u | wc -l | tr -d ' '; }
+          test "$(exports $app/Frameworks/prism_bridge.framework/prism_bridge)" = 18
+          for f in $app/Runner $app/Frameworks/bitnet_flutter_ai.framework/bitnet_flutter_ai; do
+            if [ -f "$f" ]; then echo "$f: $(exports "$f")"; fi
+          done | tee found.txt
+          grep -q ': 18$' found.txt

@@ -95,8 +95,8 @@ To link an app to a separately built llama.cpp instead, set
 Needs macOS with Xcode 16, or the workflow below.
 
 ```bash
-./tool/build_ios.sh              # → ios/Frameworks/bitnet_bridge.xcframework (static)
-./tool/build_ios_prism.sh        # → ios/Frameworks/prism_bridge.xcframework (dynamic)
+./tool/build_ios.sh              # → ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework (static)
+./tool/build_ios_prism.sh        # → ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework (dynamic)
 ```
 
 Both have a device slice (`arm64`, A13 or later) and simulator slices (`arm64`,

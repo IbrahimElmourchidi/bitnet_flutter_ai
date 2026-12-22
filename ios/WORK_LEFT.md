@@ -5,7 +5,7 @@ rebuilt and tested; iOS is not.
 
 ## 1. The shipped xcframeworks are too old to load
 
-`ios/Frameworks/bitnet_bridge.xcframework` and `prism_bridge.xcframework`
+`ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework` and `prism_bridge.xcframework`
 date from 2025-08-11 and predate ABI v2, so **on iOS every model currently
 fails to load** with `BitNetLibraryLoadException` ("predates bn ABI v4").
 
@@ -13,7 +13,7 @@ Rebuild both, one of these ways:
 
 **Without a Mac.** Push the branch, then run the "Native libraries" workflow
 from the repository's Actions tab (`.github/workflows/native.yml`). Download
-its iOS artifact and unpack it into `ios/Frameworks/`. The workflow has not
+its iOS artifact and unpack it into `ios/bitnet_flutter_ai/Frameworks/`. The workflow has not
 been run yet.
 
 **On a Mac** with Xcode, cmake and ninja:
@@ -27,7 +27,7 @@ The scripts fetch the pinned sources themselves and print how many `bn_*`
 functions each slice exports. It must be 18 for every one. Also check:
 
 ```bash
-grep BN_ABI_VERSION ios/Frameworks/bitnet_bridge.xcframework/ios-arm64/Headers/bitnet_bridge.h  # 4
+grep BN_ABI_VERSION ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework/ios-arm64/Headers/bitnet_bridge.h  # 4
 ```
 
 The device build uses the ARM dot product instructions, so it needs an A13 or

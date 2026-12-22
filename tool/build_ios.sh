@@ -3,7 +3,7 @@
 # libraries for Apple iOS, then bundle them into an .xcframework that the
 # CocoaPods podspec vendors.
 #
-# Produces (under ios/Frameworks/):
+# Produces (under ios/bitnet_flutter_ai/Frameworks/):
 #   bitnet_bridge.xcframework
 #     ├── ios-arm64/                 (device)
 #     └── ios-arm64_x86_64-simulator (simulator, fat)
@@ -171,7 +171,7 @@ lipo -create \
     "$PKG_ROOT/native/merged-ios-sim-x86_64/libbitnet_bridge.a" \
     -output "$SIM_FAT/libbitnet_bridge.a"
 
-XCF="$PKG_ROOT/ios/Frameworks/bitnet_bridge.xcframework"
+XCF="$PKG_ROOT/ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework"
 rm -rf "$XCF"
 
 # xcodebuild's -headers takes a DIRECTORY, not a file. Handing it the .h

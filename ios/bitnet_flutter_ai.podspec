@@ -1,11 +1,11 @@
 Pod::Spec.new do |s|
   s.name             = 'bitnet_flutter_ai'
   s.version          = '0.5.0-beta.1'
-  s.summary          = 'Run Microsoft BitNet b1.58 2B-4T locally on iOS.'
+  s.summary          = 'Run BitNet and other 1-bit and ternary language models on iOS.'
   s.description      = <<-DESC
     A Flutter plugin that runs BitNet b1.58 (I2_S) and PrismML Q2_0 models
     on-device via a llama.cpp C bridge and Dart FFI. Requires two pre-built
-    xcframeworks (device + simulator) in ios/Frameworks/: bitnet_bridge
+    xcframeworks (device + simulator) in ios/bitnet_flutter_ai/Frameworks/: bitnet_bridge
     (tool/build_ios.sh) and prism_bridge (tool/build_ios_prism.sh).
   DESC
   s.homepage         = 'https://github.com/IbrahimElmourchidi/bitnet_flutter_ai'
@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
   # Sources live under the Swift Package Manager layout so CocoaPods and SPM
   # build from ONE copy (see bitnet_flutter_ai/Package.swift). No public ObjC
   # headers are exported: the bn_* symbols are reached only via Dart FFI.
-  s.source_files     = 'bitnet_flutter_ai/Sources/bitnet_flutter_ai/**/*.{swift,m,h}'
+  s.source_files     = 'bitnet_flutter_ai/Sources/**/*.{swift,m}'
 
   s.platform         = :ios, '14.0'
 
@@ -24,7 +24,7 @@ Pod::Spec.new do |s|
   #  - bitnet_bridge.xcframework (tool/build_ios.sh): STATIC archive merging
   #    libbitnet_bridge.a + static llama/ggml. Linked into the plugin's dynamic
   #    framework; the bn_* symbols are retained by the keep-alive references in
-  #    Sources/bitnet_flutter_ai/bitnet_force_link.m (see note below). Resolved at runtime via
+  #    Sources/bitnet_force_link/bitnet_force_link.m (see note below). Resolved at runtime via
   #    DynamicLibrary.process().
   #  - prism_bridge.xcframework (tool/build_ios_prism.sh): a self-contained
   #    DYNAMIC framework (PrismML llama.cpp fork linked static inside) exporting
@@ -33,8 +33,8 @@ Pod::Spec.new do |s|
   #    statically merged with bitnet. Dart opens it by path:
   #    DynamicLibrary.open('prism_bridge.framework/prism_bridge').
   s.vendored_frameworks = [
-    'Frameworks/bitnet_bridge.xcframework',
-    'Frameworks/prism_bridge.xcframework',
+    'bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework',
+    'bitnet_flutter_ai/Frameworks/prism_bridge.xcframework',
   ]
 
   s.dependency 'Flutter'
@@ -51,7 +51,7 @@ Pod::Spec.new do |s|
   # NOTE: the bitnet bn_* symbols are reached only via Dart FFI
   # (DynamicLibrary.process() → dlsym), so nothing calls them at link time and
   # the linker would dead-strip the vendored static libbitnet_bridge.a. The
-  # keep-alive references in Sources/bitnet_flutter_ai/bitnet_force_link.m take the address of each
+  # keep-alive references in Sources/bitnet_force_link/bitnet_force_link.m take the address of each
   # bn_* function, forcing the linker to retain the archive's objects inside the
   # plugin's dynamic framework — no -force_load flag or Podfile hook needed
   # (that approach breaks clean builds, since Xcode validates the force_load path

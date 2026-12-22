@@ -12,7 +12,7 @@
 # prism's bn_* are visible through that specific handle.
 #
 # Produces:
-#   ios/Frameworks/prism_bridge.xcframework
+#   ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework
 #     ├── ios-arm64/prism_bridge.framework                 (device)
 #     └── ios-arm64_x86_64-simulator/prism_bridge.framework (simulator, fat)
 #
@@ -77,7 +77,7 @@ build_slice () {
     plutil -lint "$plist"
 
     # Drop the local symbols (more than half of the file); the exported bn_*
-    # functions stay. strip renews the ad-hoc signature it breaks.
+    # functions stay.
     xcrun strip -x "$build_dir/prism_bridge.framework/prism_bridge"
     echo "  ✓ $build_dir/prism_bridge.framework"
 }
@@ -98,11 +98,14 @@ lipo -create \
     "$PKG_ROOT/native/build-ios-prism-sim-arm64/prism_bridge.framework/prism_bridge" \
     "$PKG_ROOT/native/build-ios-prism-sim-x86_64/prism_bridge.framework/prism_bridge" \
     -output "$SIM_FAT/prism_bridge.framework/prism_bridge"
+# strip and lipo dropped the ad-hoc signature, and a simulator on Apple silicon
+# refuses unsigned code. (Xcode signs the device framework with the app.)
+codesign --force --sign - "$SIM_FAT/prism_bridge.framework"
 
 # ---------------------------------------------------------------------------
 # Assemble the xcframework (device + fat-simulator).
 # ---------------------------------------------------------------------------
-XCF="$PKG_ROOT/ios/Frameworks/prism_bridge.xcframework"
+XCF="$PKG_ROOT/ios/bitnet_flutter_ai/Frameworks/prism_bridge.xcframework"
 rm -rf "$XCF"
 xcodebuild -create-xcframework \
     -framework "$PKG_ROOT/native/build-ios-prism-device-arm64/prism_bridge.framework" \

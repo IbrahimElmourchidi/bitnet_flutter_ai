@@ -36,7 +36,7 @@ migrate_working_dir/
 # specific, and fully reproducible from the build scripts.
 native/build-*/
 # Fat/merged static libs assembled by the iOS build before they are packaged
-# into ios/Frameworks/*.xcframework.
+# into ios/bitnet_flutter_ai/Frameworks/*.xcframework.
 native/merged-ios-*/
 **/android/local.properties
 
