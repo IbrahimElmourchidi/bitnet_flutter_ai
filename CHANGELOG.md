@@ -7,13 +7,23 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ---
 
-## Unreleased
+## 0.5.0-beta.1 — 2026-12-22
+
+### Upgrading
+
+- **Web:** copy the four `bitnet_*` files from the package's `example/web/` into
+  your app's `web/` folder again. The old ones do not work with this version.
+- **Bonsai models** are downloaded again, in the format that works.
+- **Linux:** `BITNET_LLAMA_PREFIX` is no longer needed; unset it to use the
+  included libraries.
+- No API was removed.
 
 ### Three lines to a local AI chat
 
 - **`BitNet.start()`** picks a BitNet model that suits the device, downloads
   and loads it, and opens the saved chat. `BitNet.chooseModel()` says which
-  model that is before the download.
+  model that is before the download, and `BitNet.start(model: ...)` uses the one
+  you choose instead.
 - **`isBitNet`** on every model, and `BitNetCatalog.bitNetModels`. The Ternary
   Bonsai models are not BitNet models (`isBitNet` false, `isTernary` true).
 - **Expected speed.** `BitNet.expectedSpeed(model)` returns the measured tokens

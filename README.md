@@ -1,8 +1,8 @@
 # bitnet\_flutter\_ai
 
-> **Beta — `0.4.0-beta.1`.**  
-> The public API is stable in shape but may change before `1.0.0` (0.4.0 has
-> breaking changes — see the [CHANGELOG](CHANGELOG.md) for migration steps).
+> **Beta — `0.5.0-beta.1`.**  
+> The public API is stable in shape but may change before `1.0.0`. Upgrading?
+> See "Upgrading" in the [CHANGELOG](CHANGELOG.md).
 
 Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf) — and nine other ternary/1-bit models from TII and PrismML — **fully on-device**, no server, no API key. Seven of the ten are BitNet models, and each is marked: see [Model catalog](#model-catalog).
 
@@ -61,7 +61,7 @@ await for (final text in ai.chat('Hello!')) {
 | Android | **API 24** (Android 7.0) — `minSdk 24` | `arm64-v8a`, `x86_64` | Build with `compileSdk 36`. Thermal status needs API 29+ (reported as `unknown` below). |
 | iOS | **14.0** | `arm64` (device), `arm64`/`x86_64` (simulator) | `os_proc_available_memory` (available RAM) needs iOS 13+. |
 | macOS | 12.0 | `arm64`, `x86_64` | Bridge must be built from source. |
-| Linux | glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39) | `x86_64` with AVX2 (2013 and later) | Prebuilt libraries included; needs `libgomp1`, which nearly every desktop has. |
+| Linux | glibc 2.34 (Ubuntu 22.04, Debian 12, Fedora 35) | `x86_64` with AVX2 (2013 and later) | Prebuilt libraries included; needs `libgomp1`, which nearly every desktop has. |
 | Web | Chrome 92+ / Firefox 90+ (desktop) | wasm32 | Requires [COI headers](#web-setup); smaller BitNet models only (`supportsWeb`). |
 
 **CPUs.** On Android the package ships two builds for `arm64-v8a` and picks the
@@ -86,7 +86,7 @@ Add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  bitnet_flutter_ai: ^0.4.0-beta.1
+  bitnet_flutter_ai: ^0.5.0-beta.1
 ```
 
 Then run:
@@ -142,6 +142,16 @@ of an English word, and 4 tokens per second is about reading speed.
 
 ### Choosing the model yourself
 
+The automatic choice is only a default. Pass `model:` and `BitNet.start()` uses
+exactly that one:
+
+```dart
+final ai = await BitNet.start(model: BitNetCatalog.falconE_1bInstruct);
+```
+
+It can be any model from the catalog, one the user picked from a list, or
+[your own](#model-catalog). To choose by your own rules, ask the device:
+
 ```dart
 final device = await DeviceProfile.current();
 
@@ -154,9 +164,14 @@ for (final m in BitNetCatalog.all) {
 
 device.recommendedModel();                    // a BitNet model
 device.recommendedModel(bitNetOnly: false);   // or any model in the catalog
-
-final ai = await BitNet.start(model: BitNetCatalog.falconE_1bInstruct);
+device.recommendedModel(                      // or the best of your own list
+  from: [BitNetCatalog.bitnet2B4T, BitNetCatalog.falconE_1bInstruct],
+  minTokensPerSecond: 6,
+);
 ```
+
+A model that the platform or the device's RAM cannot run is still refused, with
+an exception, before anything is downloaded.
 
 ### Without the shortcut
 

@@ -79,9 +79,9 @@ sudo apt-get install -y build-essential cmake ninja-build git python3-numpy
 ```
 
 `flutter build linux` puts both next to the app. They need AVX2, FMA, F16C and
-BMI2, `libgomp1`, and a glibc at least as new as the one on the build machine
-(2.38 for the files in this repository). The workflow below builds them
-on Ubuntu 22.04, so they also run on older systems.
+BMI2, `libgomp1`, and a glibc at least as new as the one on the build
+machine. The files in this repository come from the workflow below, which
+builds them on Ubuntu 22.04, and need 2.34.
 
 > Use GCC. bitnet.cpp's kernels do not compile with Clang on Linux.
 

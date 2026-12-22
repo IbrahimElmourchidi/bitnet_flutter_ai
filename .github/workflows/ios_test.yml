@@ -1,0 +1,45 @@
+# Runs the package on an iOS simulator with real models, one per native
+# backend, using the xcframeworks committed in ios/Frameworks/.
+name: iOS simulator test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feat/**']
+    paths:
+      - 'ios/**'
+      - 'example/ios/**'
+      - 'example/integration_test/**'
+      - '.github/workflows/ios_test.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter precache --ios && flutter --version
+      - name: Boot a simulator
+        run: |
+          udid=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 |
+                 grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid"
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: Device interop and library loading
+        working-directory: example
+        run: flutter test integration_test/on_device_test.dart -d "$SIMULATOR" -r expanded
+      - name: Download, load and chat with both backends
+        working-directory: example
+        run: flutter test integration_test/download_and_chat_test.dart -d "$SIMULATOR" -r expanded

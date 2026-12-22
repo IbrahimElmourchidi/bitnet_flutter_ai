@@ -63,6 +63,9 @@ build_slice () {
         echo "ERROR: prism_bridge.framework not produced in $build_dir" >&2
         exit 1
     fi
+    # Drop the local symbols (more than half of the file); the exported bn_*
+    # functions stay. strip renews the ad-hoc signature it breaks.
+    xcrun strip -x "$build_dir/prism_bridge.framework/prism_bridge"
     echo "  ✓ $build_dir/prism_bridge.framework"
 }
 
