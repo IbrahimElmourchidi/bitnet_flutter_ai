@@ -5,14 +5,14 @@
 # Produces a single-threaded, exception-enabled WebAssembly build of
 # bitnet.cpp (ggml + llama.cpp) plus the embind bridge. The i2_s matmul runs on
 # the portable scalar kernels from native/patches/0001-i2s-portable-kernels.patch
-# (WASM has neither AVX2 nor NEON), so the patch MUST be applied — this script
-# applies it idempotently, same as tool/build_android.sh.
+# (WASM has neither AVX2 nor NEON). Sources are fetched at a pinned commit and
+# patched (tool/_sources.sh).
 #
 # Required:
 #   emcc / em++ on PATH  (run `source <emsdk>/emsdk_env.sh` first).
 #
 # Optional env:
-#   BITNET_CPP   path to a microsoft/BitNet clone (default: ../bitnet.cpp)
+#   BITNET_CPP   your own microsoft/BitNet checkout (it is patched in place)
 #
 # Usage:
 #   source ~/emsdk/emsdk_env.sh
@@ -24,58 +24,14 @@ if ! command -v em++ >/dev/null 2>&1; then
     exit 1
 fi
 
-PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BITNET_CPP="${BITNET_CPP:-$PKG_ROOT/../bitnet.cpp}"
+source "$(dirname "${BASH_SOURCE[0]}")/_sources.sh"
 
-if [[ ! -d "$BITNET_CPP" ]]; then
-    echo "ERROR: BITNET_CPP=$BITNET_CPP does not exist." >&2
-    echo "       Clone microsoft/BitNet with --recursive and set BITNET_CPP=<path>." >&2
-    exit 1
-fi
+# WASM has neither AVX2 nor NEON: the scalar kernels of patch 0001 are the
+# only code path here.
+prepare_bitnet_cpp
+generate_lut_header x86_64
 
-# ---------------------------------------------------------------------------
-# Apply the portable-i2s-kernels patch (idempotent). See tool/build_android.sh
-# for the full rationale; on WASM the scalar fallback is the ONLY code path,
-# and the patch also carries the gemm tail-block dispatch fix required to avoid
-# an out-of-bounds trap on bounds-checked WebAssembly memory.
-# ---------------------------------------------------------------------------
-PATCH="$PKG_ROOT/native/patches/0001-i2s-portable-kernels.patch"
-if [[ ! -f "$PATCH" ]]; then
-    echo "ERROR: kernel patch not found at $PATCH" >&2
-    exit 1
-fi
-if git -C "$BITNET_CPP" apply --check "$PATCH" 2>/dev/null; then
-    git -C "$BITNET_CPP" apply "$PATCH"
-    echo "Applied i2s kernel patch to $BITNET_CPP"
-elif git -C "$BITNET_CPP" apply --check --reverse "$PATCH" 2>/dev/null; then
-    echo "i2s kernel patch already applied to $BITNET_CPP"
-else
-    echo "ERROR: i2s kernel patch does not apply cleanly to $BITNET_CPP." >&2
-    exit 1
-fi
-
-# 0003: removes the I2_S gemm prefill scratch VLA, which was sized
-# (rows-per-thread * n_ubatch) floats — hundreds of KB — and is the reason
-# STACK_SIZE below had to be raised to 32 MB. The kernel now accumulates
-# straight into dst, so prefill stack use no longer scales with the prompt.
-# (Native targets need this to avoid overrunning ggml's 512 KB–1 MB worker
-# thread stacks outright; on wasm it just removes the stack pressure.)
-PATCH3="$PKG_ROOT/native/patches/0003-i2s-gemm-no-stack-vla.patch"
-LLAMA_SUB="$BITNET_CPP/3rdparty/llama.cpp"
-if [[ -f "$PATCH3" ]]; then
-    if git -C "$LLAMA_SUB" apply --check "$PATCH3" 2>/dev/null; then
-        git -C "$LLAMA_SUB" apply "$PATCH3"
-        echo "Applied 0003 i2s gemm no-stack-VLA patch to $LLAMA_SUB"
-    elif git -C "$LLAMA_SUB" apply --check --reverse "$PATCH3" 2>/dev/null; then
-        echo "0003 i2s gemm no-stack-VLA patch already applied to $LLAMA_SUB"
-    else
-        echo "ERROR: 0003 patch does not apply cleanly to $LLAMA_SUB." >&2
-        exit 1
-    fi
-fi
-
-JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-BUILD_DIR="$BITNET_CPP/build-web"
+BUILD_DIR="$PKG_ROOT/native/build-web-llama"
 
 # ---------------------------------------------------------------------------
 # 1. Configure + build the static libraries (libllama.a, libggml.a) for wasm32.
@@ -87,12 +43,16 @@ BUILD_DIR="$BITNET_CPP/build-web"
 #    - -fexceptions: llama.cpp converts loader errors into a caught null return;
 #      without it a bad/oversized GGUF aborts the whole module.
 # ---------------------------------------------------------------------------
-emcmake cmake -B "$BUILD_DIR" -G Ninja -S "$BITNET_CPP" \
+#
+# Run from the build folder: a check in ggml's CMake makes emcc leave
+# a.out.js and a.out.wasm in the current one.
+mkdir -p "$BUILD_DIR"
+( cd "$BUILD_DIR" && emcmake cmake -B "$BUILD_DIR" -G Ninja -S "$BITNET_CPP" \
     -DCMAKE_BUILD_TYPE=Release \
     -DBITNET_ARM_TL1=OFF -DBITNET_X86_TL2=OFF \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF \
     -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF \
-    -DCMAKE_C_FLAGS="-fexceptions" -DCMAKE_CXX_FLAGS="-fexceptions"
+    -DCMAKE_C_FLAGS="-fexceptions" -DCMAKE_CXX_FLAGS="-fexceptions" )
 cmake --build "$BUILD_DIR" --target llama -- -j"$JOBS"
 
 LLAMA_A="$BUILD_DIR/3rdparty/llama.cpp/src/libllama.a"

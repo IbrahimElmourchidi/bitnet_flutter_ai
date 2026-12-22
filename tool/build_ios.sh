@@ -16,86 +16,21 @@
 # Required tools: Xcode, cmake, ninja, python3, libtool, lipo (all standard on
 # a machine with Xcode + Homebrew cmake/ninja).
 #
-# IMPORTANT — which bitnet.cpp tree to use:
-#   Point BITNET_CPP at the SAME tree that built the working Android libs: the
-#   one whose 3rdparty/llama.cpp is Eddie-Wang1120/llama.cpp with the classic
-#   ggml-aarch64.c I2_S kernels (ggml_vec_dot_i2_i8_s_1x1/_1xN/_Nx1/_1x4_32W).
-#   The newer microsoft/BitNet HEAD pins isHuangXin's embedding-model llama.cpp
-#   branch, whose ggml-cpu-i2s.c kernel is for the 0.6B/270M *embedding* models
-#   and mis-runs the 2B-4T *generation* GGUF (coherent first token, then garbage
-#   — verified via native/smoke_test.c). This build's bitnet_bridge.cc targets
-#   that classic tree's (older) llama C API.
+# Sources are fetched at a pinned commit and patched (tool/_sources.sh).
 #
 # Optional env:
-#   BITNET_CPP           path to the correct-kernel bitnet.cpp (see above).
-#                        Default ../bitnet.cpp; the working tree used here was
-#                        "../bitnet 2.cpp".
-#   IOS_DEPLOY           minimum iOS version                    (default: 14.0)
-#   BITNET_SKIP_PATCHES  set to 1 to skip the (embedding-branch-only) I2_S
-#                        patches entirely. They no-op on the correct tree anyway.
+#   BITNET_CPP   your own microsoft/BitNet checkout (it is patched in place)
+#   IOS_DEPLOY   minimum iOS version (default: 14.0)
 #
 # Usage:
-#   BITNET_CPP="/Users/you/Desktop/bitnet 2.cpp" ./tool/build_ios.sh
+#   ./tool/build_ios.sh
 set -euo pipefail
 
-PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BITNET_CPP="${BITNET_CPP:-$PKG_ROOT/../bitnet.cpp}"
+source "$(dirname "${BASH_SOURCE[0]}")/_sources.sh"
 IOS_DEPLOY="${IOS_DEPLOY:-14.0}"
 
-if [[ ! -d "$BITNET_CPP" ]]; then
-    echo "ERROR: BITNET_CPP=$BITNET_CPP does not exist." >&2
-    echo "       Clone microsoft/BitNet with --recursive and set BITNET_CPP=<path>." >&2
-    exit 1
-fi
-if [[ ! -f "$BITNET_CPP/3rdparty/llama.cpp/CMakeLists.txt" ]]; then
-    echo "ERROR: llama.cpp submodule not populated in $BITNET_CPP." >&2
-    echo "       Run: git -C $BITNET_CPP submodule update --init --recursive" >&2
-    exit 1
-fi
-
-# ---------------------------------------------------------------------------
-# Apply the portable-i2s-kernels patch (same one Android uses). Without it the
-# NEON i2_s matmul kernel uses the wrong on-disk layout and the model emits a
-# runaway stream of "!". Applied idempotently.
-# ---------------------------------------------------------------------------
-# apply_patch <git-dir> <patch-file>  — idempotent. Skips (does NOT error) when
-# the patch is irrelevant to this tree: the "correct kernel" bitnet.cpp tree
-# (the one that built the working Android libs, Eddie-Wang1120/llama.cpp with the
-# classic ggml-aarch64.c I2_S kernels) already has the right kernels and does not
-# need — and structurally cannot take — the embedding-branch fixups below.
-apply_patch () {
-    local dir="$1" patch="$2"
-    if [[ ! -f "$patch" ]]; then
-        echo "WARN: patch not found at $patch — skipping" >&2; return 0
-    fi
-    if [[ ! -d "$dir/.git" ]] && ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
-        echo "WARN: $dir is not a git checkout — skipping $(basename "$patch")" >&2; return 0
-    fi
-    if git -C "$dir" apply --check "$patch" 2>/dev/null; then
-        git -C "$dir" apply "$patch"
-        echo "Applied $(basename "$patch") to $dir"
-    elif git -C "$dir" apply --check --reverse "$patch" 2>/dev/null; then
-        echo "$(basename "$patch") already applied to $dir"
-    else
-        echo "NOTE: $(basename "$patch") does not apply to $dir — skipping" >&2
-        echo "      (expected for the correct-kernel tree, which needs no I2_S patch)." >&2
-    fi
-}
-
-# These patches only matter for the isHuangXin embedding-branch llama.cpp, whose
-# I2_S kernels are for the 0.6B/270M embedding models and mis-run 2B-4T. For the
-# correct-kernel tree they simply don't apply and are skipped. Set
-# BITNET_SKIP_PATCHES=1 to bypass entirely.
-if [[ "${BITNET_SKIP_PATCHES:-0}" != "1" ]]; then
-    apply_patch "$BITNET_CPP" "$PKG_ROOT/native/patches/0001-i2s-portable-kernels.patch"
-    apply_patch "$BITNET_CPP/3rdparty/llama.cpp" "$PKG_ROOT/native/patches/0002-i2s-arm-scalar-and-fastpath-gate.patch"
-    # 0003 is NOT embedding-branch-specific: it fixes the classic tree's I2_S gemm
-    # prefill path, which sizes a stack VLA as (rows-per-thread * ubatch tokens).
-    # ggml's worker threads get the pthread default stack (512 KB on Darwin), so a
-    # prompt long enough to fill the micro-batch overruns it and dies with SIGBUS
-    # in the stack guard page inside ggml_vec_dot_i2_i8_s. REQUIRED for iOS.
-    apply_patch "$BITNET_CPP/3rdparty/llama.cpp" "$PKG_ROOT/native/patches/0003-i2s-gemm-no-stack-vla.patch"
-fi
+prepare_bitnet_cpp
+generate_lut_header arm64
 
 # ---------------------------------------------------------------------------
 # iOS-build hygiene for the classic (Eddie-Wang1120) llama.cpp tree. Under
@@ -130,8 +65,6 @@ sanitize_cmake_for_ios
 # WITHOUT BITNET_ARM_TL1 / BITNET_X86_TL2 and rely on the I2_S path, matching
 # how the runtime bridge (n_gpu_layers=0, I2_S) actually executes.
 # ---------------------------------------------------------------------------
-
-JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 # build_slice <tag> <sysroot> <arch> [extra cmake defines...]
 #   tag: device-arm64 | sim-arm64 | sim-x86_64
@@ -263,3 +196,8 @@ xcodebuild -create-xcframework \
 echo
 echo "✓ Built $XCF"
 find "$XCF" -name '*.a' -exec lipo -info {} \;
+
+echo "bn_* symbols per slice (expected 18):"
+for a in "$XCF"/*/libbitnet_bridge.a; do
+    echo "  $(nm -gU "$a" 2>/dev/null | grep -o ' _bn_[a-z_]*' | sort -u | wc -l)  ${a#"$XCF"/}"
+done

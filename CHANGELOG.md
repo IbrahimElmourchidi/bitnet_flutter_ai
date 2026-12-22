@@ -7,6 +7,69 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 
 ---
 
+## Unreleased
+
+### Three lines to a local AI chat
+
+- **`BitNet.start()`** picks a BitNet model that suits the device, downloads
+  and loads it, and opens the saved chat. `BitNet.chooseModel()` says which
+  model that is before the download.
+- **`isBitNet`** on every model, and `BitNetCatalog.bitNetModels`. The Ternary
+  Bonsai models are not BitNet models (`isBitNet` false, `isTernary` true).
+- **Expected speed.** `BitNet.expectedSpeed(model)` returns the measured tokens
+  per second, or an estimate before that. `ai.measureSpeed()` and
+  `engine.benchmark()` measure it in a few seconds; the result is remembered.
+- **`DeviceProfile`**: `recommendedModel()`, `supports()`, `isComfortableFor()`,
+  `inferenceThreads`, `cpuSpeed`. The estimate now uses a short CPU test and the
+  cores that are really used.
+- **Your own models**: `BitNetModelInfo.custom(...)`, `fromJson` and `toJson`.
+- **RAG in any language.** Words are split by script, not only a–z, and Arabic
+  is normalised. `BitNetRag(tokenize:)` replaces the word splitting.
+
+### Runs on more devices, faster
+
+- **Faster on CPUs with many threads.** The engine uses the fast cores only,
+  not every logical CPU. BitNet 2B-4T on a 16-thread laptop: 19 tokens per
+  second, before 3 to 3.6. `BitNetEngine(threads:)` overrides the choice.
+- **Older 64-bit Android phones.** There is a second arm64 library for CPUs
+  without the dot product instructions (Cortex-A53, A72, A73), and the package
+  picks the right one. The only one before needed those instructions, so the
+  app crashed on these phones.
+- **Phones sold as "4 GB"** report less than that and were refused models that
+  need 4 GB. They no longer are (`BitNetModelInfo.ramTolerance`).
+- **Linux works with no setup.** Both libraries ship with the package.
+- **Smaller Android apps.** Each native library is one stripped file.
+  `libllama.so`, `libggml.so` and `libomp.so` are gone, so they no longer clash
+  with other plugins.
+
+### Fixed
+
+- **Bonsai models load.** The catalog pointed at files in an older format that
+  the current PrismML fork refuses. It now has the `PQ2_0` files, and a model
+  downloaded before is replaced.
+- Reading a long prompt with few threads crashed the app (stack overflow in
+  bitnet.cpp).
+- `dispose()` during a long prompt killed the isolate while native code was
+  running; the memory was never freed.
+- On the web: `load()` hung forever when the worker could not start or died;
+  the model was downloaded twice; the download was not verified. It is now
+  checked against its SHA-256 and kept only if that matches. A model too large
+  for a browser tab is refused before the download.
+- An unsupported CPU is a `BitNetLibraryLoadException`, not a crash, and it is
+  raised before the model is downloaded.
+- Model downloads are pinned to a commit, so an upstream change cannot break
+  the checksum.
+
+### Building
+
+- Every build script fetches pinned upstream sources and patches them itself.
+  New: `tool/build_linux.sh` and `.github/workflows/native.yml`, which builds
+  all platforms, including iOS without a Mac. BUILD_GUIDE.md is rewritten.
+- The iOS libraries need an A13 chip or later (iPhone 11, SE 2). The
+  xcframeworks in the repository still have to be rebuilt.
+
+---
+
 ## 0.4.0-beta.1 — 2026-12-12
 
 ### Long-running, persistent chat

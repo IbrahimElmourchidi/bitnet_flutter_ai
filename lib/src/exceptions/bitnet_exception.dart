@@ -25,12 +25,15 @@ final class BitNetUnsupportedDeviceException extends BitNetException {
         );
 }
 
-/// The current platform is not supported (e.g. Safari without WASM threads).
+/// The model or the engine is not available on the current platform (e.g. a
+/// model too large for a browser, or missing web files).
 final class BitNetUnsupportedPlatformException extends BitNetException {
   const BitNetUnsupportedPlatformException(super.message);
 }
 
-/// The native shared library could not be loaded (DynamicLibrary.open failed).
+/// The native library cannot be used on this device: it is missing, was built
+/// for an older version of this package, or needs CPU instructions the device
+/// does not have.
 final class BitNetLibraryLoadException extends BitNetException {
   const BitNetLibraryLoadException(super.message);
 }

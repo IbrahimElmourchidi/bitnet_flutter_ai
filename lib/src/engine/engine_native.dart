@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
+import '../device/cpu_topology.dart';
 import '../diagnostics/bitnet_log.dart';
 import '../exceptions/bitnet_exception.dart';
 import '../ffi/native_library.dart';
@@ -347,6 +348,12 @@ class NativeEngine implements BitNetEngine {
   final ModelPathResolver _resolveModelPath;
   final DeviceCheck? _checkDevice;
 
+  /// Throws when the backend's library cannot be used on this device.
+  final void Function(EngineBackend backend)? _checkLibrary;
+
+  /// CPU threads the model runs on.
+  final int threads;
+
   /// Engine over the real native library. [resolveModelPath] finds (or
   /// downloads) the GGUF; [checkDevice] runs before it, e.g. a RAM gate.
   /// `BitNetEngine(model: ...)` builds one with the platform's defaults.
@@ -354,14 +361,21 @@ class NativeEngine implements BitNetEngine {
     this.model, {
     required ModelPathResolver resolveModelPath,
     DeviceCheck? checkDevice,
-  })  : _backendFactory = NativeLibrary.factory,
+    int? threads,
+  })  : assert(threads == null || threads > 0),
+        threads = threads ?? CpuTopology.inferenceThreads,
+        _backendFactory = NativeLibrary.factory,
+        _checkLibrary = NativeLibrary.check,
         _resolveModelPath = resolveModelPath, // ignore: prefer_initializing_formals
         _checkDevice = checkDevice; // ignore: prefer_initializing_formals
 
   /// Engine for a GGUF already on disk at [path] (no download, no device
   /// check). Used by command-line tools and host tests.
-  NativeEngine.fromFile(this.model, String path)
-      : _backendFactory = NativeLibrary.factory,
+  NativeEngine.fromFile(this.model, String path, {int? threads})
+      : assert(threads == null || threads > 0),
+        threads = threads ?? CpuTopology.inferenceThreads,
+        _backendFactory = NativeLibrary.factory,
+        _checkLibrary = NativeLibrary.check,
         _resolveModelPath = ((_, _) async => path),
         _checkDevice = null;
 
@@ -372,7 +386,11 @@ class NativeEngine implements BitNetEngine {
     this.model, {
     required InferenceBackendFactory backendFactory,
     ModelPathResolver? resolveModelPath,
-  })  : _backendFactory = backendFactory, // ignore: prefer_initializing_formals
+    void Function(EngineBackend backend)? checkLibrary,
+    int? threads,
+  })  : threads = threads ?? CpuTopology.inferenceThreads,
+        _backendFactory = backendFactory, // ignore: prefer_initializing_formals
+        _checkLibrary = checkLibrary, // ignore: prefer_initializing_formals
         _resolveModelPath = resolveModelPath ?? ((_, _) async => '/fake'),
         _checkDevice = null;
 
@@ -412,7 +430,9 @@ class NativeEngine implements BitNetEngine {
       }
     }
 
-    // 1. Gate on the SELECTED model's RAM floor before a >1 GB download.
+    // 1. Everything that can rule this device out, before a >1 GB download:
+    //    the native library, then the model's RAM floor.
+    _checkLibrary?.call(model.engineBackend);
     final check = _checkDevice;
     if (check != null) {
       await check(model);
@@ -462,7 +482,7 @@ class NativeEngine implements BitNetEngine {
       initReply.first.then((r) {
         if (!init.isCompleted) init.complete(r);
       }, onError: (Object _) {});
-      port.send(_CmdInit(path, model.contextLength, 0, model.engineBackend,
+      port.send(_CmdInit(path, model.contextLength, threads, model.engineBackend,
           flag.address, initReply.sendPort));
     }, onError: (Object _) {});
 
@@ -678,26 +698,33 @@ class NativeEngine implements BitNetEngine {
     _isolate = null; // from here on, an exit is expected (not a "death")
     _abortFlag = null;
 
-    var freed = port == null; // never got a context
-    if (port != null) {
+    void release() {
+      isolate?.kill(priority: Isolate.immediate);
+      if (flag != null) calloc.free(flag);
+    }
+
+    _closeWatchPorts();
+    if (port == null) {
+      release(); // never got a context
+    } else {
       final ack = ReceivePort();
       port.send(_CmdDispose(ack.sendPort));
-      freed = await ack.first
-          .then((_) => true)
-          .timeout(const Duration(seconds: 5), onTimeout: () => false);
-      ack.close();
-      if (!freed) {
-        BitNetLog.log(
-            'engine', 'dispose ack timed out — killing isolate (native memory may leak)');
-      }
+      isolate?.addOnExitListener(ack.sendPort); // in case it dies instead
+      // The worker answers once the model is freed. It cannot while it is
+      // inside native code, e.g. still loading the model: after a while stop
+      // waiting, but let it finish, because killing it then would leak the
+      // model's memory (over a gigabyte).
+      final freed = ack.first.then((_) => release());
+      await freed.timeout(disposeWait, onTimeout: () {
+        BitNetLog.log('engine', 'still busy; the model is freed in the background');
+      });
     }
     _active?.finish();
     _active = null;
-    isolate?.kill(priority: Isolate.immediate);
-    _closeWatchPorts();
-    // A wedged worker may still be inside native code that reads the flag:
-    // leak 4 bytes rather than risk a use-after-free.
-    if (flag != null && freed) calloc.free(flag);
   }
+
+  /// How long [dispose] waits for the worker before returning anyway.
+  @visibleForTesting
+  static Duration disposeWait = const Duration(seconds: 5);
 }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bitnet_flutter_ai/bitnet_flutter_ai.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -64,7 +65,12 @@ class _HomePageState extends State<HomePage> {
   // offer to (re)load — without this, switching models after one is loaded
   // silently does nothing.
   BitNetModelInfo? _loadedModel;
-  List<BitNetModelInfo> _compatibleModels = const [];
+  // Whether the user picked a model; until then the recommended one is shown.
+  bool _userSelected = false;
+  // Measured speeds (tokens per second) by model id, from this or an earlier
+  // launch.
+  Map<String, double> _speeds = const {};
+  bool _measuring = false;
   // Which catalog models are already downloaded, keyed by model id. Drives the
   // "Cached / Needs download" badge in the model picker.
   Map<String, bool> _cachedStatus = const {};
@@ -105,16 +111,50 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _profileDevice() async {
     final profile = await DeviceProfile.current();
+    final speeds = await SpeedStore.all();
+    // The model to suggest: a suitable one that is already downloaded, else
+    // the best one for this device. Throws when none fits.
+    BitNetModelInfo? suggested;
+    try {
+      suggested = await BitNet.chooseModel();
+    } on BitNetUnsupportedDeviceException {
+      suggested = null;
+    }
+    if (!mounted) return;
     setState(() {
       _profile = profile;
-      _compatibleModels =
-          BitNetCatalog.compatibleWith(profile.totalRamBytes);
+      _speeds = speeds;
+      if (!_userSelected && _loadedModel == null && suggested != null) {
+        _selectedModel = suggested;
+      }
     });
+  }
+
+  /// Times the loaded model for a few seconds and remembers the result, so
+  /// the picker shows the real speed instead of the estimate.
+  Future<void> _measureSpeed() async {
+    final engine = _session?.engine;
+    if (engine == null || _measuring) return;
+    setState(() => _measuring = true);
+    try {
+      await SpeedStore.save(await engine.benchmark());
+      final speeds = await SpeedStore.all();
+      if (mounted) setState(() => _speeds = speeds);
+    } on BitNetException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _measuring = false);
+    }
   }
 
   /// Refreshes which catalog models are already downloaded on disk. Called on
   /// startup and after a load completes (a fresh download may have landed).
   Future<void> _refreshCacheStatus() async {
+    // On the web the browser keeps the models; there is no list to show.
+    if (kIsWeb) return;
     final status = await ModelCache.cachedStatus(BitNetCatalog.all);
     if (!mounted) return;
     setState(() => _cachedStatus = status);
@@ -230,11 +270,16 @@ class _HomePageState extends State<HomePage> {
             profile: _profile,
             health: _health,
             onRefreshHealth: _refreshHealth,
-            compatibleModels: _compatibleModels,
+            speeds: _speeds,
+            measuring: _measuring,
+            onMeasureSpeed: _measureSpeed,
             cachedStatus: _cachedStatus,
             selectedModel: _selectedModel,
             loadedModel: _loadedModel,
-            onSelectModel: (m) => setState(() => _selectedModel = m),
+            onSelectModel: (m) => setState(() {
+              _userSelected = true;
+              _selectedModel = m;
+            }),
             state: _state,
             progress: _progress,
             errorMsg: _errorMsg,
@@ -259,7 +304,12 @@ class _DeviceTab extends StatelessWidget {
   final DeviceProfile? profile;
   final DeviceHealth? health;
   final VoidCallback onRefreshHealth;
-  final List<BitNetModelInfo> compatibleModels;
+
+  /// Measured tokens per second by model id.
+  final Map<String, double> speeds;
+  final bool measuring;
+  final VoidCallback onMeasureSpeed;
+
   /// Downloaded-on-disk status keyed by model id. A missing key is treated as
   /// not-yet-known (cache scan still in flight).
   final Map<String, bool> cachedStatus;
@@ -275,7 +325,9 @@ class _DeviceTab extends StatelessWidget {
     required this.profile,
     required this.health,
     required this.onRefreshHealth,
-    required this.compatibleModels,
+    required this.speeds,
+    required this.measuring,
+    required this.onMeasureSpeed,
     required this.cachedStatus,
     required this.selectedModel,
     required this.loadedModel,
@@ -286,12 +338,20 @@ class _DeviceTab extends StatelessWidget {
     required this.onLoad,
   });
 
+  /// Why [m] cannot run here, or how fast it is: measured, or estimated ("~").
+  String _fit(BitNetModelInfo m) {
+    if (!profile!.supports(m)) return 'not available on ${profile!.os}';
+    if (!profile!.canRun(m)) return 'needs ${_gb(m.minimumRamBytes)} RAM';
+    final measured = speeds[m.id];
+    if (measured != null) return '${measured.toStringAsFixed(1)} tok/s';
+    return '~${profile!.estimateTokensPerSecond(m).toStringAsFixed(1)} tok/s';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (profile == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    final tokps = profile!.estimateTokensPerSecond(selectedModel);
     final canRun = profile!.canRun(selectedModel);
 
     return ListView(
@@ -301,11 +361,10 @@ class _DeviceTab extends StatelessWidget {
           title: 'Device profile',
           children: [
             _Kv('OS / ABI', '${profile!.os} / ${profile!.abi}'),
-            _Kv('CPU cores', '${profile!.cpuCores}'),
-            _Kv(
-              'RAM',
-              '${(profile!.totalRamBytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB',
-            ),
+            _Kv('CPU cores',
+                '${profile!.cpuCores} (${profile!.inferenceThreads} used)'),
+            _Kv('RAM',
+                _gb(profile!.isRamKnown ? profile!.totalRamBytes : null)),
           ],
         ),
         const SizedBox(height: 12),
@@ -352,12 +411,13 @@ class _DeviceTab extends StatelessWidget {
                 ),
                 title: Text(m.displayName),
                 subtitle: Text(
-                  '${m.paramsBillion}B • ${m.quantization.name.toUpperCase()} • '
-                  '${(m.ggufSizeBytes / (1024 * 1024)).toStringAsFixed(0)} MB '
-                  '• ${compatibleModels.contains(m) ? "compatible" : "needs more RAM"}',
+                  '${m.isBitNet ? "BitNet" : "Not BitNet"} • '
+                  '${(m.ggufSizeBytes / (1024 * 1024)).toStringAsFixed(0)} MB • '
+                  '${_fit(m)}',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: _CacheBadge(cached: cachedStatus[m.id]),
+                trailing:
+                    kIsWeb ? null : _CacheBadge(cached: cachedStatus[m.id]),
               ),
           ],
         ),
@@ -365,8 +425,13 @@ class _DeviceTab extends StatelessWidget {
         _Card(
           title: 'Selected: ${selectedModel.displayName}',
           children: [
-            _Kv('Compatible', canRun ? 'yes' : 'no'),
-            _Kv('Estimated speed', '~${tokps.toStringAsFixed(1)} tok/s'),
+            _Kv('BitNet model', _yesNo(selectedModel.isBitNet)),
+            _Kv('Runs here', _fit(selectedModel)),
+            _Kv(
+              'Size',
+              '${selectedModel.paramsBillion}B parameters, '
+                  '${selectedModel.quantization.name.toUpperCase()}',
+            ),
             _Kv(
               'Context window',
               '${selectedModel.contextLength} tokens',
@@ -375,6 +440,15 @@ class _DeviceTab extends StatelessWidget {
               'Capabilities',
               selectedModel.capabilities.map((c) => c.name).join(', '),
             ),
+            if (state == _LoadState.ready && selectedModel == loadedModel)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: measuring ? null : onMeasureSpeed,
+                  icon: const Icon(Icons.speed, size: 18),
+                  label: Text(measuring ? 'Measuring…' : 'Measure speed'),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 16),

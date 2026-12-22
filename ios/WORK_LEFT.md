@@ -1,45 +1,38 @@
 # iOS: work left
 
-Status on 2026-12-03, at 0.4.0-beta.1 (C ABI v4). Everything below needs a Mac
-with Xcode. Android, Linux and Web are rebuilt and tested; iOS is not.
+Status on 2026-12-22, after 0.4.0-beta.1 (C ABI v4). Android, Linux and Web are
+rebuilt and tested; iOS is not.
 
 ## 1. The shipped xcframeworks are too old to load
 
 `ios/Frameworks/bitnet_bridge.xcframework` and `prism_bridge.xcframework`
-date from 2025-08-11. They predate ABI v2: neither exports `bn_abi_version`,
-`bn_prompt_slot` or `bn_slot_save`. Since 0.3.0 the Dart side checks the ABI
-version when it opens the library (`NativeLibrary.open`), so **on iOS every
-model currently fails to load** with `BitNetLibraryLoadException` ("predates
-bn ABI v4"). The same is true of the headers inside the xcframeworks.
+date from 2025-08-11 and predate ABI v2, so **on iOS every model currently
+fails to load** with `BitNetLibraryLoadException` ("predates bn ABI v4").
 
-Rebuild both:
+Rebuild both, one of these ways:
+
+**Without a Mac.** Push the branch, then run the "Native libraries" workflow
+from the repository's Actions tab (`.github/workflows/native.yml`). Download
+its iOS artifact and unpack it into `ios/Frameworks/`. The workflow has not
+been run yet.
+
+**On a Mac** with Xcode, cmake and ninja:
 
 ```bash
-# bitnet.cpp backend → ios/Frameworks/bitnet_bridge.xcframework (static)
-# BITNET_CPP must be the classic-kernel tree that built the Android libs
-# (see the header of tool/build_ios.sh), not microsoft/BitNet HEAD.
-BITNET_CPP=/path/to/bitnet.cpp ./tool/build_ios.sh
-
-# PrismML backend → ios/Frameworks/prism_bridge.xcframework (dynamic)
-PRISM_LLAMA_CPP=/path/to/prism-llama.cpp ./tool/build_ios_prism.sh
+./tool/build_ios.sh          # bitnet_bridge.xcframework (static)
+./tool/build_ios_prism.sh    # prism_bridge.xcframework (dynamic)
 ```
 
-Then check that both slices of both frameworks export the full ABI v4: 18
-`bn_*` symbols, including `bn_slot_save`, `bn_slot_load` and `bn_slot_clear`:
+The scripts fetch the pinned sources themselves and print how many `bn_*`
+functions each slice exports. It must be 18 for every one. Also check:
 
 ```bash
-for f in ios/Frameworks/bitnet_bridge.xcframework/*/libbitnet_bridge.a \
-         ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework/prism_bridge; do
-  echo "$f"; nm -gU "$f" | grep -o '_bn_[a-z_]*' | sort -u | tr '\n' ' '; echo
-done
 grep BN_ABI_VERSION ios/Frameworks/bitnet_bridge.xcframework/ios-arm64/Headers/bitnet_bridge.h  # 4
 ```
 
-Already done on the Linux side, so these need no edit, only checking:
-- `Sources/bitnet_flutter_ai/bitnet_force_link.m` references the three new
-  symbols, so the static library keeps them when the app links.
-- `native/prism/prism_exports_apple.txt` exports them from the Prism
-  framework.
+The device build uses the ARM dot product instructions, so it needs an A13 or
+later (iPhone 11, SE 2). On an older iPhone the package throws a clear error
+instead of crashing; check that if you have one.
 
 ## 2. Run it: simulator, then a physical device
 
@@ -55,8 +48,10 @@ iOS has only ever run in the **simulator**. Run the example app
       continues, and switching back restores that model's snapshot.
 - [ ] **Clear chat** empties everything, and it stays empty after a restart.
 - [ ] Extract, Summarise and Ask (RAG) still work.
-- [ ] PrismML (Bonsai) model on a device. This has never been run anywhere,
-      because there was no Bonsai GGUF on the Linux machine.
+- [ ] PrismML (Bonsai) model on a device. It works on Linux.
+- [ ] `measureSpeed()` on a device, compared with the estimate
+      (`expectedSpeed()` before it). The estimate is not calibrated for
+      iPhones.
 
 ## 3. iOS-specific persistence checks
 

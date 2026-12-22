@@ -67,16 +67,19 @@ external JSPromise<JSAny?> _jsFree(JSAny ctx);
 
 /// Downloads the GGUF (Cache-API persisted) and streams it into the worker
 /// module's in-memory filesystem at [fsPath]; the worker also frees the file
-/// after `bn_init`. [onProgress] receives a fraction in [0, 1].
+/// after `bn_init`. A download that does not match [sha256] (empty: not
+/// checked) is refused and not kept. [onProgress] receives a fraction in
+/// [0, 1].
 @JS('BitNetWasm.provisionModel')
-external JSPromise<JSAny?> _jsProvisionModel(
-    JSString url, JSString fsPath, JSNumber sizeBytes, JSFunction onProgress);
+external JSPromise<JSAny?> _jsProvisionModel(JSString url, JSString fsPath,
+    JSNumber sizeBytes, JSString sha256, JSFunction onProgress);
 
 @JS('BitNetWasm')
 external JSAny? get _bitNetWasm;
 
 /// Resolves once the async Emscripten module finishes instantiating and
-/// `window.BitNetWasm` is defined. May be `null` if the glue script never ran.
+/// `window.BitNetWasm` is defined; rejects when the worker cannot start. May
+/// be `null` if the glue script never ran.
 @JS('BitNetWasmReady')
 external JSPromise<JSAny?>? get _bitNetWasmReady;
 
@@ -120,7 +123,6 @@ class WebEngine implements BitNetEngine {
   }
 
   Future<void> _load(void Function(double progress)? onProgress) async {
-
     // Web ships only the bitnet.cpp WASM module. The PrismML (Q2_0) backend has
     // no WASM build yet — fail clearly rather than trying to load a model its
     // stack can't handle.
@@ -130,22 +132,38 @@ class WebEngine implements BitNetEngine {
         'which is not yet supported on web (native platforms only).',
       );
     }
+    if (!model.supportsWeb) {
+      throw BitNetUnsupportedPlatformException(
+        '${model.displayName} (${model.ggufSizeBytes >> 20} MB) is too large '
+        'for a browser, which gives a page at most 4 GB of memory.',
+      );
+    }
 
     // 1. Wait for the async Emscripten module, then check it is available.
     if (_bitNetWasm == null && _bitNetWasmReady != null) {
-      await _bitNetWasmReady!.toDart;
+      try {
+        await _bitNetWasmReady!.toDart;
+      } catch (e) {
+        throw BitNetUnsupportedPlatformException(
+          'The BitNet web worker could not start: $e. Check that '
+          'bitnet_worker.js, bitnet_bridge.js and bitnet_bridge.wasm are next '
+          'to index.html (tool/build_web.sh puts them there).',
+        );
+      }
     }
     if (_bitNetWasm == null) {
       throw const BitNetUnsupportedPlatformException(
-        'BitNetWasm is not defined. Add the WASM glue <script> tags '
-        '(bitnet_bridge.js then bitnet_glue.js) to your index.html.',
+        'BitNetWasm is not defined. Add <script src="bitnet_glue.js"></script> '
+        'to your index.html (see "Web Setup" in the README).',
       );
     }
 
     // 2. Device check — gate on the selected model's RAM floor (see the native
-    //    engine for rationale). navigator.deviceMemory is coarse on web.
+    //    engine for rationale). navigator.deviceMemory is coarse, and missing
+    //    in Firefox and Safari (0 = unknown): let those try. A model that does
+    //    not fit then fails to load with an error.
     final ram = await DeviceInspector.instance.totalPhysicalRamBytes();
-    if (ram < model.minimumRamBytes) {
+    if (ram > 0 && !model.fitsRam(ram)) {
       throw BitNetUnsupportedDeviceException(
         ram,
         requiredRamBytes: model.minimumRamBytes,
@@ -165,6 +183,7 @@ class WebEngine implements BitNetEngine {
         model.ggufDownloadUrl.toJS,
         fsPath.toJS,
         model.ggufSizeBytes.toJS,
+        (model.hasPinnedHash ? model.ggufSha256 : '').toJS,
         progressShim,
       ).toDart;
     } catch (e) {
@@ -352,4 +371,7 @@ class _WebRun {
 }
 
 /// Factory function resolved by the conditional import in [bitnet_engine.dart].
-BitNetEngine createEngine({required BitNetModelInfo model}) => WebEngine(model);
+///
+/// [threads] is ignored: the WASM module is single-threaded.
+BitNetEngine createEngine({required BitNetModelInfo model, int? threads}) =>
+    WebEngine(model);

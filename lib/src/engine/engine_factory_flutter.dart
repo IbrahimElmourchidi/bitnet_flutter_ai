@@ -9,8 +9,10 @@ import 'engine_native.dart';
 /// model is downloaded into the app's [ModelCache], after a RAM check.
 ///
 /// Selected by the conditional import in `bitnet_engine.dart`.
-BitNetEngine createEngine({required BitNetModelInfo model}) => NativeEngine(
+BitNetEngine createEngine({required BitNetModelInfo model, int? threads}) =>
+    NativeEngine(
       model,
+      threads: threads,
       resolveModelPath: (m, onProgress) =>
           ModelCache.ensureModel(m, onProgress: onProgress),
       checkDevice: _checkRam,
@@ -20,7 +22,7 @@ BitNetEngine createEngine({required BitNetModelInfo model}) => NativeEngine(
 /// (often gigabyte-sized) download starts.
 Future<void> _checkRam(BitNetModelInfo model) async {
   final ram = await DeviceInspector.instance.totalPhysicalRamBytes();
-  if (ram < model.minimumRamBytes) {
+  if (!model.fitsRam(ram)) {
     throw BitNetUnsupportedDeviceException(ram,
         requiredRamBytes: model.minimumRamBytes, modelName: model.displayName);
   }

@@ -1,61 +1,37 @@
 #!/usr/bin/env bash
-# Cross-compile libprism_bridge.so for Android (arm64-v8a + x86_64) and copy it
-# into android/src/main/jniLibs/<abi>/. This is the PrismML Q2_0 backend — a
-# single self-contained .so (PrismML's llama.cpp fork linked static), separate
-# from the bitnet.cpp .so trio. No libomp / dependency pre-load needed.
+# Builds the PrismML backend (Ternary Bonsai models) for Android into
+# android/src/main/jniLibs/:
+#
+#   arm64-v8a/libprism_bridge.so       CPUs with dot product
+#   arm64-v8a/libprism_bridge_v80.so   every other 64-bit ARM CPU, slower
+#   x86_64/libprism_bridge.so          emulator
+#
+# Same requirements and conventions as tool/build_android.sh.
 #
 # Required env:
-#   ANDROID_NDK       absolute path to a recent NDK (r26+; r28 tested)
+#   ANDROID_NDK       path to the NDK (r26 or later)
 # Optional env:
-#   PRISM_LLAMA_CPP   path to a PrismML/llama.cpp clone (default: ../prism-llama.cpp)
+#   PRISM_LLAMA_CPP   your own PrismML-Eng/llama.cpp checkout
 #   ANDROID_API       minimum API level (default: 24)
 #
-# Usage:
-#   ANDROID_NDK=$HOME/Android/Sdk/ndk/28.2.13676358 ./tool/build_android_prism.sh
+# Usage:  ANDROID_NDK=$HOME/Android/Sdk/ndk/28.2.13676358 ./tool/build_android_prism.sh
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/_sources.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_android.sh"
 
-if [[ -z "${ANDROID_NDK:-}" ]]; then
-    echo "ERROR: set ANDROID_NDK to your NDK install." >&2
-    exit 1
-fi
-if [[ ! -f "$ANDROID_NDK/build/cmake/android.toolchain.cmake" ]]; then
-    echo "ERROR: '$ANDROID_NDK/build/cmake/android.toolchain.cmake' not found" >&2
-    exit 1
-fi
+prepare_prism_cpp
 
-PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PRISM_LLAMA_CPP="${PRISM_LLAMA_CPP:-$PKG_ROOT/../prism-llama.cpp}"
-ANDROID_API="${ANDROID_API:-24}"
-
-if [[ ! -d "$PRISM_LLAMA_CPP" ]]; then
-    echo "ERROR: PRISM_LLAMA_CPP=$PRISM_LLAMA_CPP does not exist." >&2
-    echo "       git clone --branch prism https://github.com/PrismML-Eng/llama.cpp.git \"$PRISM_LLAMA_CPP\"" >&2
-    exit 1
-fi
-
-JOBS="$(nproc 2>/dev/null || echo 4)"
-
-build_abi () {
-    local abi="$1"   # arm64-v8a | x86_64
-    echo "=== Building Android $abi (prism) ==="
-    local build_dir="$PKG_ROOT/native/build-android-prism-$abi"
-    cmake -B "$build_dir" -G Ninja -S "$PKG_ROOT/native/prism" \
-        -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
-        -DANDROID_ABI="$abi" \
-        -DANDROID_PLATFORM="android-$ANDROID_API" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DPRISM_LLAMA_CPP="$PRISM_LLAMA_CPP"
-    cmake --build "$build_dir" -- -j"$JOBS"
-
-    local jni_dir="$PKG_ROOT/android/src/main/jniLibs/$abi"
-    mkdir -p "$jni_dir"
-    cp -f "$build_dir/libprism_bridge.so" "$jni_dir/libprism_bridge.so"
-    echo "  ✓ wrote $jni_dir/libprism_bridge.so"
+# build <abi> <PRISM_CPU> <output name>
+build () {
+    local abi="$1" cpu="$2" name="$3"
+    android_build "$abi" "$PKG_ROOT/native/prism" \
+        "$PKG_ROOT/native/build-android-prism-$abi-$cpu" \
+        prism_bridge "$name" \
+        -DPRISM_LLAMA_CPP="$PRISM_LLAMA_CPP" -DPRISM_CPU="$cpu"
 }
 
-build_abi "arm64-v8a"
-build_abi "x86_64"
+build arm64-v8a dotprod prism_bridge
+build arm64-v8a default prism_bridge_v80
+build x86_64    default prism_bridge
 
-echo
-echo "Prism Android backend built. jniLibs now contain:"
-ls -la "$PKG_ROOT"/android/src/main/jniLibs/*/libprism_bridge.so
+android_report '*prism_bridge*'

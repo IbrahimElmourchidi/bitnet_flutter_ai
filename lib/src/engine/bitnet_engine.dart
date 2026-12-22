@@ -228,8 +228,15 @@ class Utf8StreamDecoder {
 abstract interface class BitNetEngine {
   /// Creates an engine for [model] using the implementation for the current
   /// platform (native isolate or WASM worker).
-  factory BitNetEngine({BitNetModelInfo model = BitNetCatalog.defaultModel}) =>
-      createEngine(model: model);
+  ///
+  /// [threads] is how many CPU threads the model runs on. Leave it out: the
+  /// default suits the device's cores, and more is usually much slower (every
+  /// thread waits for the slowest one). The web engine always uses one.
+  factory BitNetEngine({
+    BitNetModelInfo model = BitNetCatalog.defaultModel,
+    int? threads,
+  }) =>
+      createEngine(model: model, threads: threads);
 
   /// The model this engine runs. Sessions read their chat template from it.
   BitNetModelInfo get model;
@@ -242,9 +249,11 @@ abstract interface class BitNetEngine {
   /// Concurrent calls share one load. [onProgress] receives values in
   /// [0.0, 1.0] during the download phase.
   ///
-  /// Throws [BitNetUnsupportedDeviceException] when the device has less RAM
-  /// than `model.minimumRamBytes`, and [BitNetInitException] if the native
-  /// context cannot be created.
+  /// Before downloading anything, throws [BitNetLibraryLoadException] when
+  /// the native library cannot run on this device, and
+  /// [BitNetUnsupportedDeviceException] when the device has less RAM than
+  /// `model.minimumRamBytes`. Throws [BitNetInitException] if the model
+  /// cannot be loaded.
   Future<void> load({void Function(double progress)? onProgress});
 
   /// Streams the completion of [prompt] (an already-templated prompt string)

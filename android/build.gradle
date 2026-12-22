@@ -1,5 +1,5 @@
 group 'org.utanium.bitnet_flutter_ai'
-version '0.3.0-beta.1'
+version '0.4.0-beta.1'
 
 buildscript {
     repositories {
@@ -46,13 +46,11 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging false
-            // Keep the bundled .so files even when the host app strips
-            // unused libraries.
             pickFirsts += [
                 '**/libbitnet_bridge.so',
-                '**/libllama.so',
-                '**/libggml.so',
-                '**/libomp.so',
+                '**/libbitnet_bridge_v80.so',
+                '**/libprism_bridge.so',
+                '**/libprism_bridge_v80.so',
             ]
         }
     }

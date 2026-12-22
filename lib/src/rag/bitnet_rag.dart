@@ -30,6 +30,11 @@ class BitNetRag {
   /// Retrieved chunks past this limit are dropped (lowest-scoring first).
   final int maxContextChars;
 
+  /// How questions and documents are split into words to match. The default,
+  /// [Bm25Retriever.defaultTokenize], handles any language written with
+  /// spaces between words.
+  final List<String> Function(String text)? tokenize;
+
   Bm25Retriever? _retriever;
 
   BitNetRag({
@@ -37,6 +42,7 @@ class BitNetRag {
     required this.source,
     this.topK = 4,
     this.maxContextChars = 2400,
+    this.tokenize,
   });
 
   /// Loads the knowledge source and builds the BM25 index. Safe to call
@@ -44,7 +50,7 @@ class BitNetRag {
   Future<void> warmUp() async {
     if (_retriever != null) return;
     final chunks = await source.chunks();
-    _retriever = Bm25Retriever(chunks);
+    _retriever = Bm25Retriever(chunks, tokenize: tokenize);
   }
 
   /// Returns the retrieved chunks for [query] (without invoking the model).

@@ -82,8 +82,8 @@ class BitNetBindings {
   /// @param model_path  Null-terminated UTF-8 path to the .gguf file.
   /// @param n_ctx       KV-cache context window in tokens. Pass 0 for the
   /// model's default (clamped to 4096 for 2B-4T).
-  /// @param n_threads   CPU thread count for inference. Pass 0 to use
-  /// std::thread::hardware_concurrency().
+  /// @param n_threads   CPU thread count for inference. Pass 0 for a default:
+  /// half the logical CPUs, at most 8.
   /// @param out_err     If non-NULL and init fails, receives a malloc-allocated
   /// error string. Caller must bn_free_string() it.
   /// @return            Opaque context pointer, or NULL on failure.

@@ -6,7 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io' show sleep;
+import 'dart:io' show Directory, File, sleep;
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///   /slowfill  prefill takes ~2 s unless the abort flag is raised
 ///   /crash     the isolate dies on the 3rd token
 ///   /badinit   init() throws
+///   /slowinit:F  init() blocks for 1 s; free() creates the file F
 ///   /utf8      emits "é" split across two tokens, then "|"
 class _ScriptedBackend implements InferenceBackend {
   String _mode = '';
@@ -35,6 +36,7 @@ class _ScriptedBackend implements InferenceBackend {
       throw const BitNetInitException(message: 'scripted init failure');
     }
     _mode = modelPath;
+    if (modelPath.startsWith('/slowinit:')) sleep(const Duration(seconds: 1));
   }
 
   @override
@@ -111,7 +113,11 @@ class _ScriptedBackend implements InferenceBackend {
   void clearSlot(int slot) => _i = 0;
 
   @override
-  void free() {}
+  void free() {
+    if (_mode.startsWith('/slowinit:')) {
+      File(_mode.substring('/slowinit:'.length)).createSync();
+    }
+  }
 }
 
 InferenceBackend _scripted(EngineBackend _) => _ScriptedBackend();
@@ -258,6 +264,57 @@ void main() {
       await loading;
       expect(e.isLoaded, isFalse);
       expect(() => e.generate('x'), throwsA(isA<BitNetNotLoadedException>()));
+    });
+
+    test('dispose() during a long load still frees the model', () async {
+      // Regression: the worker was killed after a wait, which leaked the
+      // model it was busy loading.
+      final dir = Directory.systemTemp.createTempSync('slowinit');
+      final freed = File('${dir.path}/freed');
+      final wait = NativeEngine.disposeWait;
+      NativeEngine.disposeWait = const Duration(milliseconds: 100);
+      addTearDown(() {
+        NativeEngine.disposeWait = wait;
+        dir.deleteSync(recursive: true);
+      });
+
+      final e = _engine('/slowinit:${freed.path}');
+      final loading =
+          expectLater(e.load(), throwsA(isA<BitNetIsolateException>()));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final sw = Stopwatch()..start();
+      await e.dispose();
+      await loading;
+      expect(sw.elapsedMilliseconds, lessThan(500));
+      expect(freed.existsSync(), isFalse); // still loading
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(freed.existsSync(), isTrue);
+    });
+
+    test('an unusable library is reported before the download', () async {
+      var downloaded = false;
+      final e = NativeEngine.withBackend(
+        _model,
+        backendFactory: _scripted,
+        checkLibrary: (backend) => throw const BitNetLibraryLoadException('old'),
+        resolveModelPath: (_, _) async {
+          downloaded = true;
+          return '/ok';
+        },
+      );
+      await expectLater(e.load(), throwsA(isA<BitNetLibraryLoadException>()));
+      expect(downloaded, isFalse);
+      await e.dispose();
+    });
+
+    test('benchmark() measures tokens per second', () async {
+      final e = _engine('/ok'); // 5 ms per token
+      await e.load();
+      final r = await e.benchmark(tokens: 8);
+      expect(r.modelId, _model.id);
+      expect(r.tokens, 8);
+      expect(r.tokensPerSecond, inExclusiveRange(20, 201));
+      await e.dispose();
     });
 
     test('init failure is reported and load() can be retried', () async {

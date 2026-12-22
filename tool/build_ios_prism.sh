@@ -4,7 +4,7 @@
 # that the CocoaPods podspec vendors alongside bitnet_bridge.xcframework.
 #
 # Why a framework (not a merged .a like the bitnet backend): both backends
-# export the same seven bn_* symbols and each carries its own incompatible
+# export the same bn_* symbols and each carries its own incompatible
 # ggml/llama. Static-linking both into the app binary would collide. Shipping
 # prism as a separate dynamic framework — loaded by path via
 # DynamicLibrary.open('prism_bridge.framework/prism_bridge') — keeps the fork's
@@ -19,26 +19,18 @@
 # Required tools: Xcode, cmake, ninja, lipo, xcodebuild.
 #
 # Optional env:
-#   PRISM_LLAMA_CPP   path to a PrismML/llama.cpp clone (default: ../prism-llama.cpp)
+#   PRISM_LLAMA_CPP   your own PrismML-Eng/llama.cpp checkout (default: fetched at
+#                     the commit pinned in tool/_sources.sh)
 #   IOS_DEPLOY        minimum iOS version                (default: 14.0)
 #
 # Usage:
 #   ./tool/build_ios_prism.sh
 set -euo pipefail
 
-PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PRISM_LLAMA_CPP="${PRISM_LLAMA_CPP:-$PKG_ROOT/../prism-llama.cpp}"
+source "$(dirname "${BASH_SOURCE[0]}")/_sources.sh"
 IOS_DEPLOY="${IOS_DEPLOY:-14.0}"
 
-if [[ ! -d "$PRISM_LLAMA_CPP" ]]; then
-    echo "ERROR: PRISM_LLAMA_CPP=$PRISM_LLAMA_CPP does not exist." >&2
-    echo "       git clone --branch prism https://github.com/PrismML-Eng/llama.cpp.git \"$PRISM_LLAMA_CPP\"" >&2
-    exit 1
-fi
-# Resolve to an absolute path (add_subdirectory needs it).
-PRISM_LLAMA_CPP="$(cd "$PRISM_LLAMA_CPP" && pwd)"
-
-JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+prepare_prism_cpp
 
 # build_slice <tag> <sysroot> <arch>
 #   tag: device-arm64 | sim-arm64 | sim-x86_64
@@ -50,6 +42,11 @@ build_slice () {
     echo "Building iOS prism slice: $tag (sdk=$sysroot arch=$arch)"
     echo "==================================================="
 
+    # Dot-product kernels need an A13 or later (iPhone 11); the package checks the
+    # CPU before it opens the library (lib/src/ffi/cpu_features.dart).
+    local cpu=default
+    [[ "$arch" == arm64 ]] && cpu=dotprod
+
     local build_dir="$PKG_ROOT/native/build-ios-prism-$tag"
     rm -rf "$build_dir"
     cmake -B "$build_dir" -G Ninja -S "$PKG_ROOT/native/prism" \
@@ -58,7 +55,8 @@ build_slice () {
         -DCMAKE_OSX_ARCHITECTURES="$arch" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOY" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DPRISM_LLAMA_CPP="$PRISM_LLAMA_CPP"
+        -DPRISM_LLAMA_CPP="$PRISM_LLAMA_CPP" \
+        -DPRISM_CPU="$cpu"
     cmake --build "$build_dir" --target prism_bridge -- -j"$JOBS"
 
     if [[ ! -d "$build_dir/prism_bridge.framework" ]]; then
@@ -98,3 +96,8 @@ xcodebuild -create-xcframework \
 echo
 echo "✓ Built $XCF"
 find "$XCF" -name 'prism_bridge' -path '*framework*' -exec sh -c 'echo "--- $1"; lipo -info "$1"; nm "$1" 2>/dev/null | grep -c " T _bn_"' _ {} \;
+
+echo "bn_* symbols per slice (expected 18):"
+for f in "$XCF"/*/prism_bridge.framework/prism_bridge; do
+    echo "  $(nm -gU "$f" 2>/dev/null | grep -o ' _bn_[a-z_]*' | sort -u | wc -l)  ${f#"$XCF"/}"
+done

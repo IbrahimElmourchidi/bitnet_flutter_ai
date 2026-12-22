@@ -21,6 +21,7 @@
 library;
 
 export 'src/diagnostics/bitnet_log.dart';
+export 'src/engine/benchmark.dart';
 export 'src/engine/bitnet_engine.dart'
     hide TurnStopDetector, Utf8StreamDecoder, kBitNetTurnStopMarkers;
 export 'src/engine/generation_options.dart';

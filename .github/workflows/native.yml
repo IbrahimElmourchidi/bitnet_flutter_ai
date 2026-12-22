@@ -1,0 +1,98 @@
+# Builds the native libraries on every platform the package supports, iOS
+# included, so no Mac is needed. Runs by hand (Actions → Native libraries →
+# Run workflow) and when the native code changes on main or a feat/ branch.
+#
+# Each job uploads its files as an artifact laid out like the repository:
+# download them, unzip over the checkout, run the tests, commit. (The wildcard in
+# the first folder of each `path` is what keeps the folders in the artifact.)
+name: Native libraries
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feat/**']
+    paths:
+      - 'native/**'
+      - 'tool/**'
+      - '.github/workflows/native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja && python3 -m pip install --break-system-packages numpy
+      - run: ./tool/build_ios.sh
+      - run: ./tool/build_ios_prism.sh
+      - name: Check the exports
+        run: |
+          for f in ios/Frameworks/bitnet_bridge.xcframework/*/libbitnet_bridge.a \
+                   ios/Frameworks/prism_bridge.xcframework/*/prism_bridge.framework/prism_bridge; do
+            n=$(nm -gU "$f" 2>/dev/null | grep -o ' _bn_[a-z_]*' | sort -u | wc -l | tr -d ' ')
+            echo "$n  $f"
+            [ "$n" = 18 ]
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: io*/Frameworks/*.xcframework
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build python3-numpy
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' > /dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: ./tool/build_android.sh
+      - run: ./tool/build_android_prism.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: androi*/src/main/jniLibs/**/*.so
+          if-no-files-found: error
+
+  linux:
+    # The oldest Ubuntu runner: the libraries then run on that release and up.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build python3-numpy
+      - run: ./tool/build_linux.sh
+      - run: ./tool/build_linux_prism.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: linu*/*.so
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build python3-numpy
+      - run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install latest
+          ~/emsdk/emsdk activate latest
+      - run: source ~/emsdk/emsdk_env.sh && ./tool/build_web.sh
+        shell: bash
+      - run: node --test test/web_js/worker_test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: exampl*/web/bitnet_*
+          if-no-files-found: error

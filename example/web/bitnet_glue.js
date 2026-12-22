@@ -11,7 +11,7 @@
  * (bitnet_worker.js loads bitnet_bridge.js + .wasm itself via importScripts.)
  *
  * API on window.BitNetWasm (all async):
- *   provisionModel(url, fsPath, sizeBytes, onProgress) -> Promise<void>
+ *   provisionModel(url, fsPath, sizeBytes, sha256, onProgress) -> Promise<void>
  *   bn_init(fsPath, nCtx, nThreads)                    -> Promise<handle|null>
  *   bn_set_sampling(handle, temp, topK, topP, repeat, lastN, seed, grammar)
  *                                                      -> Promise<{ok, error}>
@@ -20,33 +20,54 @@
  *   bn_token_count(handle, text, addBos)               -> Promise<int>
  *   bn_free(handle)                                    -> Promise<void>
  *
- * window.BitNetWasmReady resolves to the same object once the worker is up.
+ * window.BitNetWasmReady resolves to the same object once the worker is up,
+ * and rejects when it cannot start (a missing file, no WebAssembly). If the
+ * worker dies later, every call waiting for it rejects.
  */
 (function () {
   'use strict';
-
-  var worker;
-  try {
-    worker = new Worker('bitnet_worker.js');
-  } catch (e) {
-    console.error('[bitnet] failed to spawn worker:', e);
-    return;
-  }
 
   var nextId = 1;
   var pending = new Map(); // id -> { resolve, reject }
   var progressCb = null;
 
-  var resolveReady;
-  window.BitNetWasmReady = new Promise(function (r) { resolveReady = r; });
+  var dead = null; // the Error the worker failed with
+
+  var resolveReady, rejectReady;
+  window.BitNetWasmReady = new Promise(function (resolve, reject) {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  // Whoever loads a model sees the rejection; without this, pages that never
+  // do would log an "unhandled rejection".
+  window.BitNetWasmReady.catch(function () {});
+
+  function fail(message) {
+    if (dead) return;
+    dead = new Error(message);
+    console.error('[bitnet]', message);
+    rejectReady(dead);
+    pending.forEach(function (p) { p.reject(dead); });
+    pending.clear();
+  }
+
+  var worker;
+  try {
+    worker = new Worker('bitnet_worker.js');
+  } catch (e) {
+    fail('could not start bitnet_worker.js: ' + e);
+    return;
+  }
 
   var api = {
-    provisionModel: function (url, fsPath, sizeBytes, onProgress) {
+    provisionModel: function (url, fsPath, sizeBytes, sha256, onProgress) {
       // Keep progressCb set past download completion: model-load progress
       // (emitted during bn_init, below) reuses the same callback so the UI
       // keeps moving instead of freezing at "100%". Cleared when bn_init ends.
       progressCb = onProgress || null;
-      return call('provision', { url: url, fsPath: fsPath, sizeBytes: sizeBytes });
+      return call('provision', {
+        url: url, fsPath: fsPath, sizeBytes: sizeBytes, sha256: sha256,
+      });
     },
     bn_init: function (fsPath, nCtx, nThreads) {
       return call('init', { fsPath: fsPath, nCtx: nCtx, nThreads: nThreads })
@@ -99,7 +120,7 @@
         break;
       }
       case 'fatal':
-        console.error('[bitnet] worker fatal:', m.error);
+        fail('the WASM module could not start: ' + m.error);
         break;
       default:
         break;
@@ -107,12 +128,14 @@
   };
 
   worker.onerror = function (e) {
-    console.error('[bitnet] worker error:', e.message || e);
+    // Also fired (without a message) when bitnet_worker.js itself is missing.
+    fail(e.message || 'could not load bitnet_worker.js');
   };
 
   function call(op, extra) {
     var id = nextId++;
     return new Promise(function (resolve, reject) {
+      if (dead) { reject(dead); return; }
       pending.set(id, { resolve: resolve, reject: reject });
       var payload = { op: op, id: id };
       for (var k in extra) { if (Object.prototype.hasOwnProperty.call(extra, k)) payload[k] = extra[k]; }

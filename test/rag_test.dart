@@ -93,6 +93,31 @@ void main() {
       expect(hits.length, lessThanOrEqualTo(2));
     });
 
+    test('finds Arabic text, however it is spelled', () {
+      final r = Bm25Retriever(const [
+        KnowledgeChunk(id: 'a#0', source: 'a', chunkIndex: 0,
+            text: 'سياسة الإرجاع: يمكن إرجاع المنتجات خلال 14 يومًا.'),
+        KnowledgeChunk(id: 'b#0', source: 'b', chunkIndex: 0,
+            text: 'مواعيد العمل من التاسعة صباحًا إلى الخامسة.'),
+        KnowledgeChunk(id: 'c#0', source: 'c', chunkIndex: 0,
+            text: 'Shipping is free over 500 pounds.'),
+      ]);
+      String? top(String q) => r.query(q).firstOrNull?.chunk.source;
+      expect(top('ازاي ارجاع المنتجات؟'), 'a');
+      expect(top('ما هي سياسه الارجاع'), 'a');
+      expect(top('مواعيد عمل المحل'), 'b');
+      expect(top('shipping'), 'c');
+      expect(r.query('طائرة'), isEmpty);
+    });
+
+    test('default words: any script, normalised Arabic, no stop words', () {
+      expect(Bm25Retriever.defaultTokenize("Don't use the Café-24"),
+          ["don't", 'use', 'café', '24']);
+      expect(Bm25Retriever.defaultTokenize('وَالمَدْرَسَةُ في القاهرة'),
+          ['مدرسه', 'قاهره']);
+      expect(Bm25Retriever.defaultTokenize('Привет, мир'), ['привет', 'мир']);
+    });
+
     test('handles empty corpus gracefully', () {
       final r = Bm25Retriever(const []);
       expect(r.query('anything', k: 5), isEmpty);

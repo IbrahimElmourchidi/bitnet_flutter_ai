@@ -20,7 +20,6 @@
 #include "llama.h"
 
 #include <string>
-#include <thread>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -111,8 +110,9 @@ inline void kv_clear(BnContext* bn) { llama_memory_clear(llama_get_memory(bn->ct
 // reports that a batch does not fit.
 inline bool kv_defrag(BnContext* /*bn*/) { return false; }
 
-inline llama_sampler* penalties(const BnContext* /*bn*/, int last_n, float repeat) {
-    return llama_sampler_init_penalties(last_n, repeat, /*freq=*/0.0f, /*present=*/0.0f);
+inline llama_sampler* penalties(const BnContext* bn, int last_n, float repeat) {
+    return llama_sampler_init_penalties(n_vocab(bn), last_n, repeat, /*freq=*/0.0f,
+                                        /*present=*/0.0f);
 }
 
 inline llama_sampler* grammar(const BnContext* bn, const char* gbnf) {
@@ -129,9 +129,7 @@ BnContext* bn_init(const char* model_path, int32_t n_ctx, int32_t n_threads, cha
     // Idempotent in llama.cpp; safe to call on every init.
     llama_backend_init();
 
-    const int threads = (n_threads > 0)
-        ? static_cast<int>(n_threads)
-        : static_cast<int>(std::thread::hardware_concurrency());
+    const int threads = bn_thread_count(n_threads);
 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;  // CPU-only

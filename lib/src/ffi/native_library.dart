@@ -10,6 +10,7 @@ import '../engine/inference_backend.dart';
 import '../exceptions/bitnet_exception.dart';
 import '../model/bitnet_model_info.dart' show EngineBackend;
 import 'bindings.dart';
+import 'cpu_features.dart';
 
 /// C ABI version this Dart code drives (mirrors `BN_ABI_VERSION`).
 const int kBnAbiVersion = 4;
@@ -69,13 +70,40 @@ class NativeLibrary implements InferenceBackend {
   static InferenceBackend factory(EngineBackend backend) =>
       NativeLibrary.open(backend: backend);
 
+  /// Throws [BitNetLibraryLoadException] when the native library for
+  /// [backend] cannot be used on this device: missing, built for an older
+  /// package version, or for another CPU. Cheap; call it before downloading
+  /// a model.
+  static void check(EngineBackend backend) =>
+      NativeLibrary.open(backend: backend).free();
+
   static DynamicLibrary _openLib(EngineBackend backend) {
-    // PrismML backend ships as ONE self-contained library (fork linked static),
-    // so no transitive-dependency pre-load is needed.
-    if (backend == EngineBackend.prismQ2) {
-      if (Platform.isAndroid || Platform.isLinux) {
-        return DynamicLibrary.open('libprism_bridge.so');
+    // Android and Linux: one self-contained library per backend, built for the
+    // CPU features checked here (tool/build_android.sh, tool/build_linux.sh).
+    if (Platform.isAndroid || Platform.isLinux) {
+      final name = switch (backend) {
+        EngineBackend.bitnetCpp => 'bitnet_bridge',
+        EngineBackend.prismQ2 => 'prism_bridge',
+      };
+      if (Platform.isLinux && Abi.current() == Abi.linuxX64 && !CpuFeatures.avx2) {
+        throw const BitNetLibraryLoadException(
+            'This CPU has no AVX2 instructions, which the native library '
+            'needs. Rebuild it for this CPU (BUILD_GUIDE.md).');
       }
+      final baseline = Platform.isAndroid &&
+          Abi.current() == Abi.androidArm64 &&
+          !CpuFeatures.armDotProduct;
+      final file = 'lib$name${baseline ? '_v80' : ''}.so';
+      BitNetLog.log('ffi', 'opening $file');
+      return DynamicLibrary.open(file);
+    }
+
+    if (Platform.isIOS && !CpuFeatures.armDotProduct) {
+      throw const BitNetLibraryLoadException(
+          'The native library needs an A13 chip or later (iPhone 11, '
+          'iPhone SE 2).');
+    }
+    if (backend == EngineBackend.prismQ2) {
       if (Platform.isMacOS) return DynamicLibrary.open('libprism_bridge.dylib');
       if (Platform.isWindows) return DynamicLibrary.open('prism_bridge.dll');
       if (Platform.isIOS) {
@@ -89,23 +117,9 @@ class NativeLibrary implements InferenceBackend {
           'PrismML backend unsupported on ${Platform.operatingSystem}');
     }
 
-    // bitnet.cpp backend: libbitnet_bridge.so → libllama.so → libggml.so.
-    if (Platform.isAndroid) {
-      // Pre-load transitive dependencies so the dynamic linker can resolve the
-      // chain. libomp.so is shipped from the NDK's OpenMP runtime.
-      for (final dep in const ['libomp.so', 'libggml.so', 'libllama.so']) {
-        try {
-          DynamicLibrary.open(dep);
-        } catch (e) {
-          BitNetLog.log('ffi', 'pre-load $dep failed: $e');
-        }
-      }
-      return DynamicLibrary.open('libbitnet_bridge.so');
-    }
     // Statically linked into the app binary on iOS.
     if (Platform.isIOS) return DynamicLibrary.process();
     if (Platform.isMacOS) return DynamicLibrary.open('libbitnet_bridge.dylib');
-    if (Platform.isLinux) return DynamicLibrary.open('libbitnet_bridge.so');
     if (Platform.isWindows) return DynamicLibrary.open('bitnet_bridge.dll');
     throw BitNetLibraryLoadException(
         'Unsupported platform: ${Platform.operatingSystem}');

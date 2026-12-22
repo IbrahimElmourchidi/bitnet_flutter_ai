@@ -21,7 +21,6 @@
 
 #include <cstring>
 #include <string>
-#include <thread>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -145,9 +144,7 @@ BnContext* bn_init(const char* model_path, int32_t n_ctx, int32_t n_threads, cha
         return nullptr;
     }
 
-    const int threads = (n_threads > 0)
-        ? static_cast<int>(n_threads)
-        : static_cast<int>(std::thread::hardware_concurrency());
+    const int threads = bn_thread_count(n_threads);
 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;  // CPU-only; BitNet I2_S kernels are CPU-optimised

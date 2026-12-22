@@ -14,8 +14,9 @@ import 'engine_native.dart';
 /// the path directly.
 ///
 /// Selected by the conditional import in `bitnet_engine.dart`.
-BitNetEngine createEngine({required BitNetModelInfo model}) =>
-    NativeEngine(model, resolveModelPath: (m, _) async => _findModel(m));
+BitNetEngine createEngine({required BitNetModelInfo model, int? threads}) =>
+    NativeEngine(model,
+        resolveModelPath: (m, _) async => _findModel(m), threads: threads);
 
 String _findModel(BitNetModelInfo model) {
   final home = Platform.environment['HOME'] ??

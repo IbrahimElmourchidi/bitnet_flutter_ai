@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'bitnet_flutter_ai'
-  s.version          = '0.3.0-beta.1'
+  s.version          = '0.4.0-beta.1'
   s.summary          = 'Run Microsoft BitNet b1.58 2B-4T locally on iOS.'
   s.description      = <<-DESC
     A Flutter plugin that runs BitNet b1.58 (I2_S) and PrismML Q2_0 models
@@ -28,7 +28,7 @@ Pod::Spec.new do |s|
   #    DynamicLibrary.process().
   #  - prism_bridge.xcframework (tool/build_ios_prism.sh): a self-contained
   #    DYNAMIC framework (PrismML llama.cpp fork linked static inside) exporting
-  #    only the seven bn_*. It is a SEPARATE framework — the two backends export
+  #    only the bn_* functions. It is a SEPARATE framework — the two backends export
   #    the same bn_* names and carry incompatible ggml copies, so prism cannot be
   #    statically merged with bitnet. Dart opens it by path:
   #    DynamicLibrary.open('prism_bridge.framework/prism_bridge').

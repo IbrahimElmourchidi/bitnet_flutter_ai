@@ -26,7 +26,26 @@ set(GGML_NATIVE         OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP         OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-add_subdirectory(${PRISM_LLAMA_CPP} prism_llama_build)
+# CPU baseline, so one binary runs on every CPU it is meant for:
+#   PRISM_CPU=default   the target's own baseline (arm64: ARMv8.0; x86-64:
+#                       SSE4.2, which every 64-bit Android emulator has)
+#   PRISM_CPU=dotprod   arm64 with ARMv8.2 dot product, much faster
+#   PRISM_CPU=avx2      x86-64 with AVX2, FMA, F16C and BMI2 (2013 and later)
+# Set explicitly: the fork's own default depends on how it is configured.
+set(PRISM_CPU "default" CACHE STRING "default | dotprod | avx2")
+if(PRISM_CPU STREQUAL "dotprod")
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod" CACHE STRING "" FORCE)
+endif()
+set(GGML_SSE42 ON CACHE BOOL "" FORCE)
+foreach(feature AVX AVX2 FMA F16C BMI2)
+    if(PRISM_CPU STREQUAL "avx2")
+        set(GGML_${feature} ON CACHE BOOL "" FORCE)
+    else()
+        set(GGML_${feature} OFF CACHE BOOL "" FORCE)
+    endif()
+endforeach()
+
+add_subdirectory(${PRISM_LLAMA_CPP} prism_llama_build EXCLUDE_FROM_ALL)
 
 add_library(prism_bridge SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../prism_bridge.cc)
 
@@ -35,6 +54,14 @@ target_include_directories(prism_bridge PRIVATE
     ${PRISM_LLAMA_CPP}/include
     ${PRISM_LLAMA_CPP}/ggml/include
 )
+
+if(ANDROID)
+    # 16 KB pages are required for new Android versions.
+    target_link_options(prism_bridge PRIVATE "-Wl,-z,max-page-size=16384")
+elseif(UNIX AND NOT APPLE)
+    # Do not depend on the build machine's C++ runtime version.
+    target_link_options(prism_bridge PRIVATE "-static-libstdc++" "-static-libgcc")
+endif()
 
 # `llama` transitively links ggml / ggml-base / ggml-cpu.
 target_link_libraries(prism_bridge PRIVATE llama)
@@ -51,7 +78,7 @@ if(APPLE)
     # symbols private behind the exports list + two-level namespace. The bn_*
     # entry points ARE referenced by Dart FFI only (dlsym), never at link time,
     # so we must NOT dead-strip them: -exported_symbols_list keeps exactly the
-    # seven bn_* and, being an export directive, marks them as used/retained.
+    # bn_* functions and, being an export directive, marks them as used/retained.
     set_target_properties(prism_bridge PROPERTIES
         FRAMEWORK TRUE
         MACOSX_FRAMEWORK_IDENTIFIER "org.utanium.prismBridge"
@@ -59,12 +86,15 @@ if(APPLE)
         OUTPUT_NAME "prism_bridge"
         PREFIX ""
     )
-    # -exported_symbols_list both restricts exports to the seven bn_* and marks
+    # -exported_symbols_list both restricts exports to the bn_* functions and marks
     # them as required roots, so they survive dead-stripping without extra flags.
     target_link_options(prism_bridge PRIVATE
         "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/prism_exports_apple.txt")
 elseif(NOT WIN32)
-    set_target_properties(prism_bridge PROPERTIES PREFIX "lib")
+    # The file name (without "lib") the library is built and loaded as.
+    set(BRIDGE_OUTPUT_NAME "prism_bridge" CACHE STRING "")
+    set_target_properties(prism_bridge PROPERTIES
+        PREFIX "lib" OUTPUT_NAME "${BRIDGE_OUTPUT_NAME}")
     target_link_options(prism_bridge PRIVATE
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/prism_exports.map")
 else()

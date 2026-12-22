@@ -3,17 +3,22 @@
 > **Beta — `0.4.0-beta.1`.**  
 > The public API is stable in shape but may change before `1.0.0` (0.4.0 has
 > breaking changes — see the [CHANGELOG](CHANGELOG.md) for migration steps).
-> The Web WASM artefact is not published to pub.dev — see
-> [Building Native Libraries](#building-native-libraries) below.
 
-Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf) — and nine other ternary/1-bit models from TII and PrismML — **fully on-device**, no server, no API key. See [Model catalog](#model-catalog).
+Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf) — and nine other ternary/1-bit models from TII and PrismML — **fully on-device**, no server, no API key. Seven of the ten are BitNet models, and each is marked: see [Model catalog](#model-catalog).
+
+```dart
+final ai = await BitNet.start();            // picks, downloads and loads a model
+await for (final text in ai.chat('Hello!')) {
+  stdout.write(text);
+}
+```
 
 | Platform | Status |
 |---|---|
-| Android (arm64-v8a / x86\_64) | Working — prebuilt `.so` shipped in `jniLibs/`; verified on the emulator |
-| iOS (arm64 device + simulator) | Prebuilt `.xcframework` shipped in `ios/Frameworks/` (needs the ABI v4 rebuild on a Mac — see [iOS](#ios)) |
-| Linux (x86\_64) | Working — verified end-to-end |
-| Web (desktop Chrome / Firefox) | Working — build with `tool/build_web.sh` (single-threaded, ~1–2 tok/s; desktop only; bitnet.cpp backend only) |
+| Android (arm64-v8a / x86\_64) | Working — libraries included, for new and old 64-bit CPUs; verified on the emulator |
+| iOS (arm64 device + simulator) | **Not working yet** — the included `.xcframework`s must be rebuilt first: see [Beta Limitations](#beta-limitations) |
+| Linux (x86\_64) | Working — libraries included; verified end-to-end |
+| Web (desktop Chrome / Firefox) | Working — copy four files into your app ([Web Setup](#web-setup)); single-threaded, ~1–2 tok/s; desktop only; bitnet.cpp backend only |
 | macOS (arm64 / x86\_64) | Planned — native build required |
 | Windows (x86\_64) | Planned — native build required |
 
@@ -56,14 +61,21 @@ Run Microsoft's [BitNet b1.58 2B-4T](https://huggingface.co/microsoft/bitnet-b1.
 | Android | **API 24** (Android 7.0) — `minSdk 24` | `arm64-v8a`, `x86_64` | Build with `compileSdk 36`. Thermal status needs API 29+ (reported as `unknown` below). |
 | iOS | **14.0** | `arm64` (device), `arm64`/`x86_64` (simulator) | `os_proc_available_memory` (available RAM) needs iOS 13+. |
 | macOS | 12.0 | `arm64`, `x86_64` | Bridge must be built from source. |
-| Linux | — | `x86_64` | Bridge built from source (CMake; see BUILD_GUIDE.md). |
-| Web | Chrome 92+ / Firefox 90+ (desktop) | wasm32 | Requires [COI headers](#web-setup); bitnet.cpp backend only. |
+| Linux | glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39) | `x86_64` with AVX2 (2013 and later) | Prebuilt libraries included; needs `libgomp1`, which nearly every desktop has. |
+| Web | Chrome 92+ / Firefox 90+ (desktop) | wasm32 | Requires [COI headers](#web-setup); smaller BitNet models only (`supportsWeb`). |
+
+**CPUs.** On Android the package ships two builds for `arm64-v8a` and picks the
+right one when it loads: one for CPUs with the ARM dot product instructions
+(most phones since 2018) and one for every older 64-bit CPU, such as the
+Cortex-A53 in budget phones, which is slower. 32-bit phones
+(`armeabi-v7a`) are not supported. On iOS an A13 chip or later is needed
+(iPhone 11 or SE 2 and later).
 
 ### Device
 
 | Resource | Minimum |
 |---|---|
-| Physical RAM | per model — `BitNetModelInfo.minimumRamBytes` (2–6 GB), enforced at `load()` |
+| Physical RAM | per model — `BitNetModelInfo.minimumRamBytes` (2–6 GB), enforced at `load()`. A phone sold as "4 GB" reports about 3.6 GB; that is taken into account (`ramTolerance`). |
 | Free disk | the model file: 0.46 GB (Bonsai 1.7B) to 4 GB (Falcon3 10B); 1.19 GB for the default BitNet 2B-4T |
 
 ---
@@ -90,20 +102,79 @@ flutter pub get
 ```dart
 import 'package:bitnet_flutter_ai/bitnet_flutter_ai.dart';
 
-final engine = BitNetEngine(model: BitNetCatalog.defaultModel);
-await engine.load(onProgress: (p) => print('Downloading: ${(p * 100).toInt()}%'));
+final ai = await BitNet.start(
+  onProgress: (p) => print('Downloading: ${(p * 100).round()}%'),
+);
+await for (final text in ai.chat('Explain ternary quantization')) {
+  stdout.write(text);
+}
+```
 
-// The app's chat: restored from disk if there is one, saved after every turn.
+That is all. `BitNet.start()` picks a BitNet model that suits the device,
+downloads it the first time, loads it, and opens the app's chat. The chat is
+saved after every turn and continues on the next launch. Call `ai.dispose()`
+when the app no longer needs the model.
+
+`ai.session` and `ai.engine` give access to everything below.
+
+### Tell the user what to expect
+
+```dart
+final model = await BitNet.chooseModel();      // what start() would use
+model.displayName;                             // "BitNet b1.58 2B-4T"
+model.isBitNet;                                // true
+model.ggufSizeBytes;                           // the download
+
+final speed = await BitNet.expectedSpeed(model);
+print('${speed.measured ? '' : 'about '}'
+    '${speed.tokensPerSecond.toStringAsFixed(1)} tokens per second');
+
+// Once it is loaded: the real speed on this device, in a few seconds.
+// Remembered, so expectedSpeed() returns it from then on.
+final real = await ai.measureSpeed();
+```
+
+Before a model was measured, the figure is an **estimate** from the CPU cores,
+a short speed test and the model's size. It is calibrated on one laptop and has
+not been checked on phones yet, so treat it as "slow, fine or fast" and call
+`measureSpeed()` for a number you can rely on. A token is about three quarters
+of an English word, and 4 tokens per second is about reading speed.
+
+### Choosing the model yourself
+
+```dart
+final device = await DeviceProfile.current();
+
+for (final m in BitNetCatalog.all) {
+  device.supports(m);                 // does this platform run it at all?
+  device.canRun(m);                   // ...and is there enough RAM?
+  device.isComfortableFor(m);         // ...and is it fast enough?
+  device.estimateTokensPerSecond(m);
+}
+
+device.recommendedModel();                    // a BitNet model
+device.recommendedModel(bitNetOnly: false);   // or any model in the catalog
+
+final ai = await BitNet.start(model: BitNetCatalog.falconE_1bInstruct);
+```
+
+### Without the shortcut
+
+`BitNet.start()` is these steps:
+
+```dart
+final engine = BitNetEngine(model: BitNetCatalog.defaultModel);
+await engine.load(onProgress: (p) => print('${(p * 100).round()}%'));
+
 final session = await BitNetSession.open(
   engine: engine,
   systemPrompt: 'You are a helpful, concise assistant.',
 );
 session.watchAppLifecycle(); // saves the KV cache when the app is backgrounded
 
-await for (final text in session.chat('Explain ternary quantization')) {
+await for (final text in session.chat('Hello')) {
   stdout.write(text);
 }
-
 await engine.dispose(); // frees the model and the inference isolate
 ```
 
@@ -147,10 +218,6 @@ sentence (3–5× faster prefill in our measurements).
 ### More helpers
 
 ```dart
-// Pick a model that fits the device.
-final profile = await DeviceProfile.current();
-final model = BitNetCatalog.compatibleWith(profile.totalRamBytes).first;
-
 // One-shot helpers (do not touch chat history).
 final tldr = await session.summarize(longText, style: SummaryStyle.tldr);
 final answer = await session.assist('What is BitNet?', context: snippets);
@@ -161,6 +228,8 @@ final rag = BitNetRag(
   source: AssetKnowledgeSource(assetPaths: ['assets/knowledge/faq.md']),
 );
 final result = await rag.ask('How big is the download?');
+// Works for any script; Arabic is normalised (أ/إ/آ, ة/ه, tashkeel). Pass
+// `tokenize:` for your own word splitting.
 
 // Defer heavy work when the device is hot / saving power / low on memory.
 final health = await DeviceInspector.instance.health();
@@ -340,7 +409,7 @@ provide your own `ChatStore` (e.g. IndexedDB).
 `bin/bitnet_chat.dart` is a terminal chat over the same session, written in
 plain Dart. It imports `package:bitnet_flutter_ai/bitnet_core.dart`, the
 part of the package without Flutter. Use it to test long-running chats
-without the app. On Linux, after building the native libraries:
+without the app. On Linux:
 
 ```bash
 ./tool/chat_cli.sh                                  # interactive; /help lists commands
@@ -363,11 +432,33 @@ how much of each prompt was reused and when it compacted between turns.
 
 ## API Reference
 
+### `BitNet`
+
+| Member | Description |
+|---|---|
+| `BitNet.start({model, bitNetOnly, systemPrompt, onProgress, options, store, threads})` | Chooses, downloads and loads a model, and opens the chat. |
+| `BitNet.chooseModel({bitNetOnly})` | The model `start` would use. Prefers a suitable one that is already downloaded. |
+| `BitNet.expectedSpeed(model)` | `(tokensPerSecond, measured)`: the measured speed, else an estimate. |
+| `chat(message)`, `stop()`, `dispose()` | Talk, interrupt, save and free. |
+| `measureSpeed()` | Real tokens per second; remembered on the device. |
+| `model`, `device`, `session`, `engine` | What it uses underneath. |
+
+### `DeviceProfile`
+
+| Member | Description |
+|---|---|
+| `DeviceProfile.current({quickTest})` | OS, CPU, RAM and a CPU speed test of a fraction of a second (`quickTest: false` skips it). |
+| `supports(m)`, `canRun(m)`, `isComfortableFor(m)` | Platform; platform + RAM; platform + RAM + speed. |
+| `estimateTokensPerSecond(m)` | Rough guess before the download. |
+| `recommendedModel({bitNetOnly, minTokensPerSecond, from})` | Best model for the device, or `null`. |
+| `inferenceThreads` | CPU threads the engine uses: the fast cores, not all of them. |
+
 ### `BitNetEngine`
 
 | Member | Description |
 |---|---|
-| `BitNetEngine({BitNetModelInfo model})` | Native isolate engine, or WASM worker engine on web. |
+| `BitNetEngine({BitNetModelInfo model, int? threads})` | Native isolate engine, or WASM worker engine on web. `threads` overrides the automatic choice. |
+| `Future<SpeedResult> benchmark({int tokens})` | Measures the loaded model's speed. |
 | `BitNetModelInfo get model` | The model it runs (sessions take their chat template from it). |
 | `Future<void> load({onProgress})` | Downloads (if needed), verifies SHA-256 and loads. Concurrent calls share one load. |
 | `Stream<TokenEvent> generateTokens(String prompt, {GenerationOptions options})` | Raw completion of a templated prompt: text chunks + per-token log-probabilities. |
@@ -410,31 +501,58 @@ own slots. The first `TokenEvent` of a generation carries `PromptStats`
 
 ### Model catalog
 
-`BitNetCatalog.all` lists the curated, SHA-256-pinned models. Pick one with
-`BitNetCatalog.compatibleWith(ramBytes)` (best fit first) or by id, and pass it
-to `BitNetEngine(model: ...)`.
+`BitNetCatalog.all` lists the curated, SHA-256-pinned models and
+`BitNetCatalog.bitNetModels` only the BitNet ones. Each says what it is:
 
-| Model | Params | Quant | Backend | Min RAM | License |
-|---|---|---|---|---|---|
-| `microsoft/bitnet-b1.58-2B-4T` | 2.0B | I2_S | bitnet.cpp | 3 GB | MIT |
-| `tiiuae/Falcon3-1B-Instruct-1.58bit` | 1.7B | I2_S | bitnet.cpp | 3 GB | Falcon LLM |
-| `tiiuae/Falcon3-3B-Instruct-1.58bit` | 3.2B | I2_S | bitnet.cpp | 4 GB | Falcon LLM |
-| `tiiuae/Falcon3-7B-Instruct-1.58bit` | 7.5B | I2_S | bitnet.cpp | 5 GB | Falcon LLM |
-| `tiiuae/Falcon3-10B-Instruct-1.58bit` | 10.3B | I2_S | bitnet.cpp | 6 GB | Falcon LLM |
-| `tiiuae/Falcon-E-1B-Instruct` | 1.7B | I2_S | bitnet.cpp | 2 GB | Falcon LLM |
-| `tiiuae/Falcon-E-3B-Instruct` | 3.1B | I2_S | bitnet.cpp | 3 GB | Falcon LLM |
-| `prism-ml/Ternary-Bonsai-1.7B` | 1.7B | Q2_0 | prismQ2† | 2 GB | Apache-2.0 |
-| `prism-ml/Ternary-Bonsai-4B` | 4.0B | Q2_0 | prismQ2† | 3 GB | Apache-2.0 |
-| `prism-ml/Ternary-Bonsai-8B` | 8.2B | Q2_0 | prismQ2† | 5 GB | Apache-2.0 |
+- `isBitNet`: a BitNet b1.58 model, run by bitnet.cpp.
+- `isTernary`: weights of −1, 0 and +1. True for every BitNet model, and also
+  for Bonsai, which gets there another way and is not a BitNet model.
+
+| Model | BitNet | Params | Quant | Min RAM | Web | License |
+|---|---|---|---|---|---|---|
+| `microsoft/bitnet-b1.58-2B-4T` | **yes** | 2.0B | I2_S | 3 GB | yes | MIT |
+| `tiiuae/Falcon3-1B-Instruct-1.58bit` | **yes** | 1.7B | I2_S | 3 GB | yes | Falcon LLM |
+| `tiiuae/Falcon3-3B-Instruct-1.58bit` | **yes** | 3.2B | I2_S | 4 GB | — | Falcon LLM |
+| `tiiuae/Falcon3-7B-Instruct-1.58bit` | **yes** | 7.5B | I2_S | 5 GB | — | Falcon LLM |
+| `tiiuae/Falcon3-10B-Instruct-1.58bit` | **yes** | 10.3B | I2_S | 6 GB | — | Falcon LLM |
+| `tiiuae/Falcon-E-1B-Instruct` | **yes** | 1.7B | I2_S | 2 GB | yes | Falcon LLM |
+| `tiiuae/Falcon-E-3B-Instruct` | **yes** | 3.1B | I2_S | 3 GB | yes | Falcon LLM |
+| `prism-ml/Ternary-Bonsai-1.7B` | no† | 1.7B | PQ2_0 | 2 GB | — | Apache-2.0 |
+| `prism-ml/Ternary-Bonsai-4B` | no† | 4.0B | PQ2_0 | 3 GB | — | Apache-2.0 |
+| `prism-ml/Ternary-Bonsai-8B` | no† | 8.2B | PQ2_0 | 5 GB | — | Apache-2.0 |
+
+"Web" is the models small enough for a browser tab (`supportsWeb`). Desktop and
+phones run all of them, memory permitting.
+
+**Your own model.** Any GGUF that a backend can run:
+
+```dart
+const mine = BitNetModelInfo.custom(
+  id: 'my-org/my-bitnet',
+  displayName: 'My BitNet',
+  paramsBillion: 2.0,
+  ggufFileName: 'my-bitnet-i2_s.gguf',
+  ggufSizeBytes: 1187801280,
+  ggufDownloadUrl: 'https://example.com/my-bitnet-i2_s.gguf',
+  ggufSha256: '…',   // without it the download is not verified
+);
+final ai = await BitNet.start(model: mine);
+```
+
+It is a BitNet I2_S model unless you say otherwise (`quantization`,
+`engineBackend`, `chatTemplate`; they must match the file).
+
+`BitNetModelInfo.fromJson` / `toJson` let you keep the list on your server and
+add models without an app update.
 
 **Languages:** BitNet 2B-4T and Falcon3 are English-centric. For other
 languages (e.g. Arabic input) prefer the Qwen3-based Ternary Bonsai models.
 
-† **PrismML "Ternary Bonsai"** uses an incompatible `qwen3`/`Q2_0` format, so it
-runs on a **second native library** (`libprism_bridge.so`, built from PrismML's
-llama.cpp fork `prism` branch — see [Building Native Libraries](#building-native-libraries)).
-Both backends share the `bn_*` C ABI; the engine picks the right library from
-`model.engineBackend`. Bonsai is native-only (no WASM build yet).
+† **PrismML "Ternary Bonsai"** is a ternary Qwen3 model in a format of its own,
+so it runs on a second native library (`libprism_bridge.so`, from PrismML's
+llama.cpp fork), which ships with the package too. Both libraries have the same
+`bn_*` C ABI and the engine picks the right one from `model.engineBackend`.
+There is no web build of it.
 
 ### `ModelCache`
 
@@ -466,7 +584,7 @@ All exceptions extend `BitNetException implements Exception`.
 |---|---|
 | `BitNetUnsupportedDeviceException` | Physical RAM below the model's minimum |
 | `BitNetUnsupportedPlatformException` | Platform / backend not supported (e.g. Bonsai on web) |
-| `BitNetLibraryLoadException` | Native library missing, or built for another bn ABI version (this release needs v3) |
+| `BitNetLibraryLoadException` | Native library missing, or built for another bn ABI version (this release needs v4), or the CPU is too old for it |
 | `BitNetInitException` | Model could not be loaded |
 | `BitNetInferenceException` | Prefill / decode / sampler (e.g. invalid grammar) error |
 | `BitNetPromptTooLongException` | Prompt does not fit in the context window |
@@ -510,13 +628,11 @@ Add this snippet **before** any other `<script>` tags in `web/index.html`:
 <script src="bitnet_glue.js"></script>
 ```
 
-`tool/build_web.sh` produces four artefacts and stages them into `example/web/`:
-`bitnet_bridge.js` + `bitnet_bridge.wasm` (Emscripten module), `bitnet_worker.js`
-(the Web Worker that owns the module), and `bitnet_glue.js` (the main-thread
-proxy). Copy all four into your own app's `web/` folder; only `bitnet_glue.js`
-is referenced from `index.html` — the worker loads the bridge itself via
-`importScripts`. `web/bitnet_worker.js` and `web/bitnet_glue.js` ship with the
-package.
+Copy these four files from this package's `example/web/` into your app's `web/`
+folder: `bitnet_glue.js` (the only one `index.html` names), `bitnet_worker.js`
+(the Web Worker that owns the engine), and `bitnet_bridge.js` +
+`bitnet_bridge.wasm` (the engine). Copy them again when you update the package.
+`tool/build_web.sh` rebuilds them.
 
 > **Web is desktop-browser only.** The model is ~1.1 GB and lives in the WASM
 > heap during inference, so a tab needs multi-GB of memory — fine on desktop
@@ -531,101 +647,33 @@ package.
 
 ## Building Native Libraries
 
-> **Note:** Pre-built binaries will be distributed via GitHub Releases in a future beta.
-> For now, you must compile the C++ bridge yourself.
+You do not need this to use the package: the libraries for Android and Linux
+are included (iOS: see [Beta Limitations](#beta-limitations)). It is for
+changing the native code or moving to a newer upstream.
 
-### Prerequisites
+Each library is **one self-contained file**: the bridge plus llama.cpp and ggml,
+exporting only the 18 functions of the `bn_*` C ABI (v4). The scripts fetch the
+upstream sources at pinned commits, apply the patches in `native/patches/`,
+build, and put the result where the package ships it:
 
-- CMake 3.22+
-- A C++17 compiler (Clang on Apple, MSVC or Clang on Windows, GCC/Clang on Linux)
-- [llama.cpp](https://github.com/ggerganov/llama.cpp) source (or the BitNet fork: [bitnet.cpp](https://github.com/microsoft/BitNet))
-
-### Steps (Desktop)
-
-```bash
-# 1. Clone llama.cpp alongside this package.
-git clone https://github.com/ggerganov/llama.cpp ../llama.cpp
-
-# 2. Build the bridge as a shared library.
-mkdir build && cd build
-cmake .. \
-  -DLLAMA_DIR=../../llama.cpp \
-  -DCMAKE_BUILD_TYPE=Release
-cmake --build . --config Release
-
-# 3. Copy the output to the right location.
-# macOS:  cp libbitnet_bridge.dylib <your_app>/macos/
-# Linux:  cp libbitnet_bridge.so    <your_app>/linux/
-# Windows: copy bitnet_bridge.dll   <your_app>\windows\
-```
-
-### Android
-
-Cross-compile with the Android NDK using `CMakeLists.txt` in `native/`.
-The output `libbitnet_bridge.so` must be placed in
-`android/app/src/main/jniLibs/arm64-v8a/`.
-
-### iOS
-
-Prebuilt `.xcframework`s already ship in `ios/Frameworks/` (device `arm64` +
-simulator `arm64`/`x86_64`) and are wired up via `vendored_frameworks` in the
-podspec. `bitnet_bridge.xcframework`
-is a static archive merged with llama/ggml, resolved at runtime through
-`DynamicLibrary.process()`; `prism_bridge.xcframework` is a self-contained
-dynamic framework, resolved through `DynamicLibrary.open(path)`. Rebuild them
-whenever the C ABI changes — **this version (ABI v4) needs a rebuild**; until
-then the engine refuses the old frameworks with a `BitNetLibraryLoadException`. Requires
-macOS with Xcode + cmake + ninja + libtool/lipo:
+| Script | Runs on | Produces |
+|---|---|---|
+| `tool/build_android.sh`, `tool/build_android_prism.sh` | Linux, macOS + NDK | `android/src/main/jniLibs/<abi>/` |
+| `tool/build_linux.sh`, `tool/build_linux_prism.sh` | Linux | `linux/` |
+| `tool/build_ios.sh`, `tool/build_ios_prism.sh` | macOS + Xcode | `ios/Frameworks/` |
+| `tool/build_web.sh` | Linux, macOS + Emscripten | `example/web/` |
 
 ```bash
-BITNET_CPP=../bitnet.cpp ./tool/build_ios.sh              # bitnet_bridge.xcframework
-PRISM_LLAMA_CPP=../prism-llama.cpp ./tool/build_ios_prism.sh  # prism_bridge.xcframework
+ANDROID_NDK=$HOME/Android/Sdk/ndk/28.2.13676358 ./tool/build_android.sh
+./tool/build_linux.sh
 ```
 
-### Web (WASM)
+**No Mac?** The GitHub Actions workflow `.github/workflows/native.yml` runs all
+of them, the iOS ones on GitHub's macOS machines, and offers the files as
+downloads.
 
-```bash
-# Requires Emscripten (emsdk) on PATH.
-source ~/emsdk/emsdk_env.sh
-./tool/build_web.sh
-# Produces (staged into example/web/):
-#   bitnet_bridge.js + bitnet_bridge.wasm   (Emscripten module)
-#   bitnet_glue.js                          (window.BitNetWasm glue, from web/)
-```
-
-`tool/build_web.sh` applies `native/patches/0001-i2s-portable-kernels.patch`
-(the WASM path uses the portable scalar i2\_s kernels — no AVX2/NEON), builds
-static `libllama.a` + `libggml.a` for wasm32 with `-fexceptions`, then links the
-embind bridge (`native/bitnet_bridge_wasm.cc`) with a 32 MB stack and a 4 GB
-memory ceiling. Copy the three artefacts into your app's `web/` folder and add
-the two `<script>` tags from [Web Setup](#web-setup).
-
-### PrismML (Ternary Bonsai) backend
-
-Only needed if you use a `Ternary-Bonsai-*` model. It builds a **separate**
-self-contained library from PrismML's llama.cpp fork (a different ggml ABI
-than bitnet.cpp — the two libraries never share symbols). The fork checkout
-must be **recent enough to define `GGML_TYPE_Q2_0`** (the `prism` branch as of
-late 2026 does; an older checkout builds fine but fails to load any Bonsai
-GGUF with "tensor ... has offset ..., expected ..."). Check with
-`grep GGML_TYPE_Q2_0 <fork>/ggml/include/ggml.h`.
-
-```bash
-git clone --branch prism https://github.com/PrismML-Eng/llama.cpp.git ../prism-llama.cpp
-./tool/build_linux_prism.sh                                             # Linux desktop / host tests
-ANDROID_NDK=$HOME/Android/Sdk/ndk/<ver> ./tool/build_android_prism.sh   # arm64-v8a + x86_64
-./tool/build_ios_prism.sh                                               # prism_bridge.xcframework
-```
-
-Every script — bitnet and prism — must be re-run after changing the C ABI
-(currently v3; the Dart side refuses libraries of another version with a
-clear error).
-
-All three scripts drive `native/prism/CMakeLists.txt`, which links the fork
-static and version-scripts the output down to just the `bn_*` C ABI. The
-Android script drops `libprism_bridge.so` into `jniLibs/<abi>/`; the iOS
-script produces `prism_bridge.xcframework` in `ios/Frameworks/`. No web build
-yet.
+[BUILD_GUIDE.md](BUILD_GUIDE.md) has the details, the desktop platforms without
+prebuilt libraries (macOS, Windows), and how to check a build.
 
 ---
 
@@ -664,21 +712,19 @@ DeviceInspector            — RAM / thermal / power via JNIgen (Android) and
 
 ## Beta Limitations
 
-- Prebuilt libraries ship for Android (`arm64-v8a`, `x86_64`) and iOS (device
-  `arm64` + simulator). macOS and Windows require building the bridge from
-  source; web is built with `tool/build_web.sh`.
-- iOS has been verified in the **simulator only**, not yet on a physical device.
-- **The bundled iOS xcframeworks are out of date** (they predate ABI v2) and
-  must be rebuilt on a Mac before iOS can load a model: see
-  [ios/WORK_LEFT.md](ios/WORK_LEFT.md).
-- The PrismML (`Ternary-Bonsai-*`, Q2\_0) backend is **native-only**, and the
-  bundled Android/Linux PrismML libraries must be rebuilt from a recent
-  `prism` branch of the fork to load Bonsai models (see
-  [PrismML backend](#prismml-ternary-bonsai-backend)).
+- **iOS does not load a model yet.** The xcframeworks in this repository are
+  from an older version and must be rebuilt, on a Mac or with the workflow
+  above: see [ios/WORK_LEFT.md](ios/WORK_LEFT.md). Until then `load()` fails
+  with a `BitNetLibraryLoadException`. iOS has only ever run in the simulator.
+- Android is tested on the x86_64 emulator, and the ARM code on an emulated
+  CPU. It has not been measured on a physical phone in this version, so the
+  speed estimates for phones are uncalibrated.
+- macOS and Windows have no prebuilt libraries and are untested.
+- 32-bit Android phones (`armeabi-v7a`) are not supported.
+- The Bonsai models do not run on the web.
 - Web is **desktop-browser only** and **single-threaded scalar** (~1–2 tok/s for
-  the 2B model). The ~1.1 GB model lives in the WASM heap, so mobile browsers
-  will run out of memory. Cancellation on web takes effect at the next token.
-- macOS and Windows are untested.
+  the 2B model). The model lives in the browser tab's memory, so mobile browsers
+  will run out of it. Cancellation on web takes effect at the next token.
 - Chat persistence on the web keeps text only (no KV snapshot): see
   [Persistent chat → Web](#web).
 - BitNet 2B-4T and Falcon3 are English-centric; use a Bonsai model for other

@@ -35,7 +35,20 @@ void main() {
     await tester.dragUntilVisible(
         find.text('Load model'), find.byType(ListView).first, const Offset(0, -300));
     await tester.tap(find.text('Load model'));
-    await _pumpUntil(tester, find.text('Engine ready — switch tabs to use it.'));
+    await _pumpUntil(tester, find.text('Ready'));
+
+    // The button replaces the estimate with the measured speed.
+    await tester.dragUntilVisible(find.text('Measure speed'),
+        find.byType(ListView).first, const Offset(0, -100));
+    await tester.tap(find.text('Measure speed'));
+    await _pumpUntil(tester, find.text('Measuring…'));
+    await _pumpUntil(tester, find.text('Measure speed'));
+    final speed = (await SpeedStore.all())[BitNetCatalog.defaultModel.id];
+    final device = await DeviceProfile.current();
+    // ignore: avoid_print
+    print('$device: measured $speed tok/s, estimated '
+        '${device.estimateTokensPerSecond(BitNetCatalog.defaultModel)}');
+    expect(speed, isNotNull);
 
     await tester.tap(find.text('Extract'));
     await tester.pumpAndSettle();

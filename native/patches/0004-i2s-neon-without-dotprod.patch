@@ -1,0 +1,80 @@
+diff --git a/src/ggml-bitnet-mad.cpp b/src/ggml-bitnet-mad.cpp
+index cd2d834..63957a6 100644
+--- a/src/ggml-bitnet-mad.cpp
++++ b/src/ggml-bitnet-mad.cpp
+@@ -80,22 +80,37 @@ static inline int32_t bitnet_row_dot_i2_i8(const uint8_t * xr, const int8_t * y,
+     return sumi;
+ }
+ 
+-#if defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD) && !defined(BITNET_MAD_FORCE_SCALAR)
++#if defined(__ARM_NEON) && defined(__aarch64__) && !defined(BITNET_MAD_FORCE_SCALAR)
++#define BITNET_MAD_NEON 1
++
++#if !defined(__ARM_FEATURE_DOTPROD)
++// vdotq_s32 for ARMv8.0 CPUs (Cortex-A53/A57/A72/A73, ...), which have NEON
++// but not the dot-product instructions. Same result: the products are at most
++// 3 * 128, so a pair sum always fits in int16.
++static inline int32x4_t bitnet_vdotq_s32(int32x4_t accu, int8x16_t a, int8x16_t b) {
++    const int16x8_t lo = vmull_s8(vget_low_s8(a), vget_low_s8(b));
++    const int16x8_t hi = vmull_high_s8(a, b);
++    return vpadalq_s16(accu, vpaddq_s16(lo, hi));
++}
++#else
++#define bitnet_vdotq_s32 vdotq_s32
++#endif
++
+ // Accumulate one canonical 128-weight block (32 weight bytes at px, 128 int8
+-// activations at py) into a 4-lane int32 accumulator using the ARMv8.2 dot
+-// product instruction. Faithful NEON transcription of the verified AVX2 math.
++// activations at py) into a 4-lane int32 accumulator with dot products.
++// Faithful NEON transcription of the verified AVX2 math.
+ static inline int32x4_t bitnet_dot_block_neon(int32x4_t accu, const uint8_t * px, const int8_t * py) {
+     const uint8x16_t mask = vdupq_n_u8(3);
+     const uint8x16_t lo = vld1q_u8(px);
+     const uint8x16_t hi = vld1q_u8(px + 16);
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 6), mask)), vld1q_s8(py + 0));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 6), mask)), vld1q_s8(py + 16));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 4), mask)), vld1q_s8(py + 32));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 4), mask)), vld1q_s8(py + 48));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 2), mask)), vld1q_s8(py + 64));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 2), mask)), vld1q_s8(py + 80));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(lo, mask)),                vld1q_s8(py + 96));
+-    accu = vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(hi, mask)),                vld1q_s8(py + 112));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 6), mask)), vld1q_s8(py + 0));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 6), mask)), vld1q_s8(py + 16));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 4), mask)), vld1q_s8(py + 32));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 4), mask)), vld1q_s8(py + 48));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(lo, 2), mask)), vld1q_s8(py + 64));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(hi, 2), mask)), vld1q_s8(py + 80));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(lo, mask)),                vld1q_s8(py + 96));
++    accu = bitnet_vdotq_s32(accu, vreinterpretq_s8_u8(vandq_u8(hi, mask)),                vld1q_s8(py + 112));
+     return accu;
+ }
+ #endif
+@@ -248,7 +263,7 @@ void ggml_vec_dot_i2_i8_s_1x1(int n, float * s, size_t bs, const void * vx, size
+         int sumi = hsum_i32_8(accu);
+         s[row] = (float)sumi;
+     }
+-#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD) && !defined(BITNET_MAD_FORCE_SCALAR)
++#elif defined(BITNET_MAD_NEON)
+     // Canonical-layout NEON (dotprod). nrc = number of weight rows; row r's
+     // packed weights start at vx + r*bx/4 bytes; single shared activation
+     // vector vy; output s[row] (bs intentionally ignored, matching the AVX2
+@@ -607,7 +622,7 @@ void ggml_vec_dot_i2_i8_s_Nx1(int n, float * s, size_t bs, const void * vx, size
+             s[(col + iy) * bs] = (float)sumi;
+         }
+     }
+-#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD) && !defined(BITNET_MAD_FORCE_SCALAR)
++#elif defined(BITNET_MAD_NEON)
+     // Canonical-layout NEON (dotprod). ONE shared weight row vx; nrc = number
+     // of activation vectors, column c at vy + c*by; output s[c*bs].
+     const uint8_t * x = (const uint8_t *)vx;
+@@ -654,7 +669,7 @@ void ggml_vec_dot_i2_i8_s(int n, float * s, size_t bs, const void * vx, size_t b
+         // was a real bug: _1x1 treats nrc as *weight rows* and reads vx past the
+         // end of the weight matrix, which traps on bounds-checked WebAssembly
+         // (and silently corrupts the tail rows' logits elsewhere).
+-#if defined(__AVX2__) || (defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD) && !defined(BITNET_MAD_FORCE_SCALAR))
++#if defined(__AVX2__) || defined(BITNET_MAD_NEON)
+         ggml_vec_dot_i2_i8_s_1x1(n, s, bs, vx, bx, vy, by, nrc);
+ #else
+         ggml_vec_dot_i2_i8_s_Nx1(n, s, bs, vx, bx, vy, by, nrc);

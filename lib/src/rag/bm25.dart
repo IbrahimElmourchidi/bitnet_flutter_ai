@@ -18,15 +18,16 @@ class Bm25Retriever {
   final double k1;
   final double b;
 
-  /// Build the index from a list of [chunks]. Tokenisation is built-in
-  /// (lowercase + ASCII word characters); supply a custom [tokenize]
-  /// function to handle non-English text.
+  /// Build the index from a list of [chunks]. The built-in tokenisation
+  /// ([defaultTokenize]) splits text in any script into lowercase words;
+  /// supply a custom [tokenize] function for languages written without
+  /// spaces (Chinese, Japanese, Thai) or to add stemming.
   Bm25Retriever(
     List<KnowledgeChunk> chunks, {
     this.k1 = 1.5,
     this.b = 0.75,
     List<String> Function(String)? tokenize,
-  })  : _tokenize = tokenize ?? _defaultTokenize,
+  })  : _tokenize = tokenize ?? defaultTokenize,
         _chunks = List.unmodifiable(chunks) {
     _build();
   }
@@ -107,20 +108,52 @@ class Bm25Retriever {
     ];
   }
 
-  static List<String> _defaultTokenize(String text) {
-    return RegExp(r"[a-z0-9]+(?:'[a-z]+)?")
-        .allMatches(text.toLowerCase())
-        .map((m) => m.group(0)!)
-        .where((t) => !_stopwords.contains(t))
-        .toList();
+  /// Splits [text] into lowercase words of any script, without common
+  /// English and Arabic words.
+  ///
+  /// Arabic words are normalised, so that a question finds a text that spells
+  /// the same word differently: no vowel marks or tatweel, one form of alef
+  /// (أ إ آ → ا), ة → ه, ى → ي, and no leading "the" (ال, وال, بال, ...).
+  static List<String> defaultTokenize(String text) => [
+        for (final m in _word.allMatches(text.toLowerCase()))
+          if (_normalise(m[0]!) case final t
+              when t.isNotEmpty && !_stopwords.contains(t))
+            t,
+      ];
+
+  // Letters, digits and combining marks (Arabic vowels, accents); an
+  // apostrophe only inside a word ("don't").
+  static final RegExp _word =
+      RegExp(r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:'[\p{L}]+)?", unicode: true);
+
+  static final RegExp _arabicLetter = RegExp('[\u0620-\u064A]');
+  static final RegExp _arabicMarks =
+      RegExp('[\u0610-\u061A\u0640\u064B-\u065F\u0670]');
+  static final RegExp _alef = RegExp('[\u0622\u0623\u0625\u0671]');
+  // و / ف / ب / ك + ال, or لل, before at least two more letters.
+  static final RegExp _arabicArticle =
+      RegExp('^(?:[\u0648\u0641\u0628\u0643]?\u0627\u0644|\u0644\u0644)(?=..)');
+
+  static String _normalise(String word) {
+    if (!_arabicLetter.hasMatch(word)) return word;
+    return word
+        .replaceAll(_arabicMarks, '')
+        .replaceAll(_alef, '\u0627')
+        .replaceAll('\u0629', '\u0647')
+        .replaceAll('\u0649', '\u064A')
+        .replaceFirst(_arabicArticle, '');
   }
 
-  /// Common English stop words. Kept minimal so the retriever stays useful
-  /// for technical text where words like "use" / "set" carry meaning.
+  /// Common English and Arabic words (Arabic ones as [_normalise] leaves
+  /// them). Kept minimal so the retriever stays useful for technical text
+  /// where words like "use" / "set" carry meaning.
   static const Set<String> _stopwords = {
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from',
     'has', 'have', 'in', 'is', 'it', 'its', 'of', 'on', 'or', 'that',
     'the', 'this', 'to', 'was', 'were', 'will', 'with',
+    'في', 'من', 'علي', 'الي', 'عن', 'مع', 'او', 'ثم', 'ان', 'هو', 'هي',
+    'هذا', 'هذه', 'ذلك', 'تلك', 'ما', 'هل', 'لا', 'قد', 'كان', 'كانت',
+    'ده', 'دي', 'اللي', 'ايه', 'يا',
   };
 }
 

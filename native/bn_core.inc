@@ -69,6 +69,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 // One KV sequence (llama seq_id = its index in BnContext::seqs).
@@ -116,6 +117,17 @@ static char* bn_make_err(const std::string& msg) {
 
 static void bn_set_err(char** out_err, const std::string& msg) {
     if (out_err) *out_err = bn_make_err(msg);
+}
+
+// Threads for a bn_init that asked for n (<= 0: pick a default). One thread
+// per logical CPU is far slower than one per physical core: the kernels wait
+// for each other after every step, so hyper-threads and the small cores of a
+// phone hold the rest back (measured on 8 cores / 16 threads: 5x slower).
+// The Dart side counts the cores properly and passes n; this is the fallback.
+static int bn_thread_count(int32_t n) {
+    if (n > 0) return static_cast<int>(n);
+    const int logical = static_cast<int>(std::thread::hardware_concurrency());
+    return logical <= 2 ? std::max(1, logical) : std::min(8, logical / 2);
 }
 
 static bool bn_aborted(const BnContext* bn) {

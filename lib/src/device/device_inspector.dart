@@ -21,7 +21,8 @@ const int kMinRamBytes = 3072 * 1024 * 1024;
 abstract class DeviceInspector {
   const DeviceInspector();
 
-  /// Returns total physical RAM in bytes.
+  /// Returns total physical RAM in bytes, or 0 when the platform does not
+  /// tell (Firefox and Safari).
   Future<int> totalPhysicalRamBytes();
 
   /// Current memory / thermal / power snapshot. Cheap; call it right before

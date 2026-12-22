@@ -4,12 +4,9 @@
 // Skipped unless BITNET_MODEL points at a GGUF. Linux example (bitnet backend):
 //
 //   BITNET_MODEL=~/.local/share/<app>/bitnet_flutter_ai/ggml-model-i2_s.gguf \
-//   LD_LIBRARY_PATH=native/build-linux:../bitnet.cpp/stage/lib:\
-//   ../bitnet.cpp/build-linux/3rdparty/llama.cpp/ggml/src \
-//     flutter test test/real_model_test.dart
+//   LD_LIBRARY_PATH=linux flutter test test/real_model_test.dart
 //
-// For a PrismML (Bonsai) GGUF also set BITNET_BACKEND=prism and put
-// native/build-linux-prism on LD_LIBRARY_PATH.
+// For a PrismML (Bonsai) GGUF also set BITNET_BACKEND=prism.
 @TestOn('vm')
 @Tags(['real-model'])
 library;

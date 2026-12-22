@@ -4,9 +4,7 @@
 // Skipped unless BITNET_MODEL points at the BitNet 2B-4T GGUF. Linux:
 //
 //   BITNET_MODEL=~/.local/share/<app>/bitnet_flutter_ai/ggml-model-i2_s.gguf \
-//   LD_LIBRARY_PATH=native/build-linux:../bitnet.cpp/build-linux/3rdparty/llama.cpp/src:\
-//   ../bitnet.cpp/build-linux/3rdparty/llama.cpp/ggml/src \
-//     flutter test test/session_restore_real_test.dart -r expanded
+//   LD_LIBRARY_PATH=linux flutter test test/session_restore_real_test.dart -r expanded
 @TestOn('vm')
 @Tags(['real-model'])
 library;

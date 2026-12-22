@@ -1,18 +1,16 @@
 # Linux build glue for the bitnet_flutter_ai plugin.
 #
-# This is an FFI-only plugin: Flutter's plugin tool will compile the
-# `bitnet_bridge` shared library produced by ../native/CMakeLists.txt
-# and bundle it (plus libllama.so / libggml.so from the bitnet.cpp build)
-# into the host application's lib/ directory automatically.
+# By default this only tells Flutter to copy the prebuilt libraries in this
+# folder into the app's lib/ directory: nothing to install or configure. They
+# need an x86-64 CPU with AVX2 (Intel since 2013, AMD since 2015) and
+# glibc 2.38 or later (Ubuntu 24.04, Debian 13). Rebuild them for anything
+# else with tool/build_linux.sh and tool/build_linux_prism.sh.
 #
-# Required: set the BITNET_LLAMA_PREFIX environment variable or pass
-# -DBITNET_LLAMA_PREFIX=... on the cmake command line. It must point to a
-# directory containing:
+# To link against your own bitnet.cpp build instead, set BITNET_LLAMA_PREFIX
+# (environment variable or -D) to a directory containing:
 #   include/llama.h
 #   lib/libllama.so
 #   lib/libggml.so
-#
-# A staged prefix produced by symlinks works fine.
 
 cmake_minimum_required(VERSION 3.13)
 
@@ -20,57 +18,47 @@ cmake_minimum_required(VERSION 3.13)
 set(PROJECT_NAME "bitnet_flutter_ai")
 project(${PROJECT_NAME} LANGUAGES CXX)
 
-# ---------------------------------------------------------------------------
-# Locate the bitnet.cpp install prefix
-# ---------------------------------------------------------------------------
-if(NOT DEFINED BITNET_LLAMA_PREFIX)
-    if(DEFINED ENV{BITNET_LLAMA_PREFIX})
-        set(BITNET_LLAMA_PREFIX "$ENV{BITNET_LLAMA_PREFIX}")
-    endif()
+if(NOT DEFINED BITNET_LLAMA_PREFIX AND DEFINED ENV{BITNET_LLAMA_PREFIX})
+    set(BITNET_LLAMA_PREFIX "$ENV{BITNET_LLAMA_PREFIX}")
 endif()
 
-if(NOT BITNET_LLAMA_PREFIX OR NOT EXISTS "${BITNET_LLAMA_PREFIX}/include/llama.h")
+if(BITNET_LLAMA_PREFIX)
+    foreach(file include/llama.h lib/libllama.so lib/libggml.so)
+        if(NOT EXISTS "${BITNET_LLAMA_PREFIX}/${file}")
+            message(FATAL_ERROR
+                "bitnet_flutter_ai: BITNET_LLAMA_PREFIX is set to "
+                "'${BITNET_LLAMA_PREFIX}', which has no ${file}.\n"
+                "Unset it to use the prebuilt libraries.")
+        endif()
+    endforeach()
+    message(STATUS "bitnet_flutter_ai: using BITNET_LLAMA_PREFIX=${BITNET_LLAMA_PREFIX}")
+
+    # Read by native/CMakeLists.txt, so set before it is added.
+    set(LLAMA_INSTALL_PREFIX "${BITNET_LLAMA_PREFIX}" CACHE PATH "" FORCE)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native"
+                     "${CMAKE_CURRENT_BINARY_DIR}/native_build")
+
+    # Resolve symlinks so the bundle contains real files, not dangling
+    # absolute links into the developer's bitnet.cpp checkout.
+    get_filename_component(LLAMA_BUNDLED_SO
+        "${BITNET_LLAMA_PREFIX}/lib/libllama.so" REALPATH)
+    get_filename_component(GGML_BUNDLED_SO
+        "${BITNET_LLAMA_PREFIX}/lib/libggml.so"  REALPATH)
+    set(BITNET_LIBRARIES
+        "$<TARGET_FILE:bitnet_bridge>" "${LLAMA_BUNDLED_SO}" "${GGML_BUNDLED_SO}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    set(BITNET_LIBRARIES "${CMAKE_CURRENT_SOURCE_DIR}/libbitnet_bridge.so")
+else()
     message(FATAL_ERROR
-        "bitnet_flutter_ai: BITNET_LLAMA_PREFIX is not set or invalid.\n"
-        "Set the BITNET_LLAMA_PREFIX environment variable to the directory "
-        "containing include/llama.h and lib/libllama.so before running "
-        "`flutter run -d linux` or `flutter build linux`.\n"
-        "Got: '${BITNET_LLAMA_PREFIX}'")
+        "bitnet_flutter_ai: the prebuilt Linux libraries are for x86-64, not "
+        "${CMAKE_SYSTEM_PROCESSOR}. Build bitnet.cpp yourself and set "
+        "BITNET_LLAMA_PREFIX (see BUILD_GUIDE.md).")
 endif()
 
-message(STATUS "bitnet_flutter_ai: using BITNET_LLAMA_PREFIX=${BITNET_LLAMA_PREFIX}")
-
-# Push the prefix into the variable that native/CMakeLists.txt reads BEFORE
-# the subdirectory is added.
-set(LLAMA_INSTALL_PREFIX "${BITNET_LLAMA_PREFIX}" CACHE PATH "" FORCE)
-
-# ---------------------------------------------------------------------------
-# Build the bridge from the native/ folder.
-# ---------------------------------------------------------------------------
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native"
-                 "${CMAKE_CURRENT_BINARY_DIR}/native_build")
-
-# ---------------------------------------------------------------------------
-# Tell Flutter which shared libraries to copy into <bundle>/lib/.
-# Resolve symlinks so the bundle contains real files, not dangling absolute
-# links into the developer's bitnet.cpp checkout.
-# ---------------------------------------------------------------------------
-get_filename_component(LLAMA_BUNDLED_SO
-    "${BITNET_LLAMA_PREFIX}/lib/libllama.so" REALPATH)
-get_filename_component(GGML_BUNDLED_SO
-    "${BITNET_LLAMA_PREFIX}/lib/libggml.so"  REALPATH)
-
-if(NOT EXISTS "${LLAMA_BUNDLED_SO}")
-    message(FATAL_ERROR "bitnet_flutter_ai: missing ${LLAMA_BUNDLED_SO}")
-endif()
-if(NOT EXISTS "${GGML_BUNDLED_SO}")
-    message(FATAL_ERROR "bitnet_flutter_ai: missing ${GGML_BUNDLED_SO}")
+# The Ternary Bonsai backend, for x86-64 only.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    list(APPEND BITNET_LIBRARIES "${CMAKE_CURRENT_SOURCE_DIR}/libprism_bridge.so")
 endif()
 
-# Bundle the bridge + its transitive llama/ggml libraries.
-set(bitnet_flutter_ai_bundled_libraries
-    "$<TARGET_FILE:bitnet_bridge>"
-    "${LLAMA_BUNDLED_SO}"
-    "${GGML_BUNDLED_SO}"
-    PARENT_SCOPE
-)
+# Tells Flutter which shared libraries to copy into <bundle>/lib/.
+set(bitnet_flutter_ai_bundled_libraries ${BITNET_LIBRARIES} PARENT_SCOPE)
