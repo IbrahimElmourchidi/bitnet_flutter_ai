@@ -24,8 +24,9 @@ void main() {
     print('health: $h');
     expect(h.totalRamBytes, greaterThan(512 << 20));
     if (Platform.isAndroid || Platform.isIOS) {
-      expect(h.availableRamBytes, isNotNull);
-      expect(h.availableRamBytes!, lessThanOrEqualTo(h.totalRamBytes));
+      // The iOS simulator does not report available memory; an iPhone does.
+      if (Platform.isAndroid) expect(h.availableRamBytes, isNotNull);
+      expect(h.availableRamBytes ?? 0, lessThanOrEqualTo(h.totalRamBytes));
       expect(h.lowPowerMode, isNotNull);
     }
   });

@@ -5,6 +5,7 @@
 docs/
 .sisyphus/
 step_by_step_build_guides/
+/ios/WORK_LEFT.md
 
 # ---- copied from .gitignore ----
 # Miscellaneous

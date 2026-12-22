@@ -16,7 +16,7 @@ await for (final text in ai.chat('Hello!')) {
 | Platform | Status |
 |---|---|
 | Android (arm64-v8a / x86\_64) | Working — libraries included, for new and old 64-bit CPUs; verified on the emulator |
-| iOS (arm64 device + simulator) | **Not working yet** — the included `.xcframework`s must be rebuilt first: see [Beta Limitations](#beta-limitations) |
+| iOS (arm64 device + simulator) | Beta — libraries included; tested in the simulator |
 | Linux (x86\_64) | Working — libraries included; verified end-to-end |
 | Web (desktop Chrome / Firefox) | Working — copy four files into your app ([Web Setup](#web-setup)); single-threaded, ~1–2 tok/s; desktop only; bitnet.cpp backend only |
 | macOS (arm64 / x86\_64) | Planned — native build required |
@@ -59,7 +59,7 @@ await for (final text in ai.chat('Hello!')) {
 | Platform | Minimum OS | ABIs | Notes |
 |---|---|---|---|
 | Android | **API 24** (Android 7.0) — `minSdk 24` | `arm64-v8a`, `x86_64` | Build with `compileSdk 36`. Thermal status needs API 29+ (reported as `unknown` below). |
-| iOS | **14.0** | `arm64` (device), `arm64`/`x86_64` (simulator) | `os_proc_available_memory` (available RAM) needs iOS 13+. |
+| iOS | **15.0** | `arm64` (device), `arm64`/`x86_64` (simulator) | Flutter 3.50 sets this minimum. |
 | macOS | 12.0 | `arm64`, `x86_64` | Bridge must be built from source. |
 | Linux | glibc 2.34 (Ubuntu 22.04, Debian 12, Fedora 35) | `x86_64` with AVX2 (2013 and later) | Prebuilt libraries included; needs `libgomp1`, which nearly every desktop has. |
 | Web | Chrome 92+ / Firefox 90+ (desktop) | wasm32 | Requires [COI headers](#web-setup); smaller BitNet models only (`supportsWeb`). |
@@ -662,9 +662,9 @@ folder: `bitnet_glue.js` (the only one `index.html` names), `bitnet_worker.js`
 
 ## Building Native Libraries
 
-You do not need this to use the package: the libraries for Android and Linux
-are included (iOS: see [Beta Limitations](#beta-limitations)). It is for
-changing the native code or moving to a newer upstream.
+You do not need this to use the package: the libraries for Android, iOS and
+Linux are included. It is for changing the native code or moving to a newer
+upstream.
 
 Each library is **one self-contained file**: the bridge plus llama.cpp and ggml,
 exporting only the 18 functions of the `bn_*` C ABI (v4). The scripts fetch the
@@ -727,10 +727,6 @@ DeviceInspector            — RAM / thermal / power via JNIgen (Android) and
 
 ## Beta Limitations
 
-- **iOS does not load a model yet.** The xcframeworks in this repository are
-  from an older version and must be rebuilt, on a Mac or with the workflow
-  above: see [ios/WORK_LEFT.md](ios/WORK_LEFT.md). Until then `load()` fails
-  with a `BitNetLibraryLoadException`. iOS has only ever run in the simulator.
 - Android is tested on the x86_64 emulator, and the ARM code on an emulated
   CPU. It has not been measured on a physical phone in this version, so the
   speed estimates for phones are uncalibrated.

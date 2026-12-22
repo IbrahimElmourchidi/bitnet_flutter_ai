@@ -100,8 +100,7 @@ Needs macOS with Xcode 16, or the workflow below.
 ```
 
 Both have a device slice (`arm64`, A13 or later) and simulator slices (`arm64`,
-`x86_64`). [ios/WORK_LEFT.md](ios/WORK_LEFT.md) lists what to check
-afterwards.
+`x86_64`). `.github/workflows/ios_test.yml` tests them in the simulator.
 
 ---
 

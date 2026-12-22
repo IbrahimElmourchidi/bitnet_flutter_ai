@@ -1,22 +1,30 @@
 # iOS: work left
 
-Status on 2026-12-22, after 0.4.0-beta.1 (C ABI v4). Android, Linux and Web are
-rebuilt and tested; iOS is not.
+Working notes for the next session on a Mac. Status on 2026-12-22, at
+0.5.0-beta.1 (C ABI v4).
 
-## 1. The shipped xcframeworks are too old to load
+## 1. Where it stands
 
-`ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework` and `prism_bridge.xcframework`
-date from 2025-08-11 and predate ABI v2, so **on iOS every model currently
-fails to load** with `BitNetLibraryLoadException` ("predates bn ABI v4").
+- The xcframeworks in `ios/bitnet_flutter_ai/Frameworks/` are built by the
+  "Native libraries" workflow (`.github/workflows/native.yml`) for C ABI v4.
+  Each slice exports 18 `bn_*` functions.
+- The "iOS simulator test" workflow (`.github/workflows/ios_test.yml`) builds
+  the example app with Swift Package Manager and with CocoaPods, and downloads,
+  loads and chats with a model of both backends. That passed with CocoaPods on
+  2026-12-22 (commit f662d12), and a release build for a real iPhone keeps all
+  18 functions of both libraries. See the Actions tab for the latest run.
+- The simulator does not report available RAM, so `availableRamBytes` is null
+  there. Check on a device that it is not.
+- Nothing has run on a physical iPhone.
 
-Rebuild both, one of these ways:
+To repeat the workflow's test on a Mac, with a simulator booted:
 
-**Without a Mac.** Push the branch, then run the "Native libraries" workflow
-from the repository's Actions tab (`.github/workflows/native.yml`). Download
-its iOS artifact and unpack it into `ios/bitnet_flutter_ai/Frameworks/`. The workflow has not
-been run yet.
+```bash
+cd example
+flutter test integration_test/download_and_chat_test.dart -d <simulator id>
+```
 
-**On a Mac** with Xcode, cmake and ninja:
+To rebuild the frameworks on a Mac with Xcode, cmake and ninja:
 
 ```bash
 ./tool/build_ios.sh          # bitnet_bridge.xcframework (static)
@@ -24,11 +32,7 @@ been run yet.
 ```
 
 The scripts fetch the pinned sources themselves and print how many `bn_*`
-functions each slice exports. It must be 18 for every one. Also check:
-
-```bash
-grep BN_ABI_VERSION ios/bitnet_flutter_ai/Frameworks/bitnet_bridge.xcframework/ios-arm64/Headers/bitnet_bridge.h  # 4
-```
+functions each slice exports. It must be 18 for every one.
 
 The device build uses the ARM dot product instructions, so it needs an A13 or
 later (iPhone 11, SE 2). On an older iPhone the package throws a clear error
@@ -36,8 +40,7 @@ instead of crashing; check that if you have one.
 
 ## 2. Run it: simulator, then a physical device
 
-iOS has only ever run in the **simulator**. Run the example app
-(`example/`) on both:
+Run the example app (`example/`) on both:
 
 - [ ] A model loads (the ABI check passes) and chat works.
 - [ ] **Restart:** chat a few turns, send the app to the background, kill it

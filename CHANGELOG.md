@@ -75,8 +75,9 @@ Pre-1.0.0 versions (`0.x.x-beta.y`) may introduce breaking changes between beta 
 - Every build script fetches pinned upstream sources and patches them itself.
   New: `tool/build_linux.sh` and `.github/workflows/native.yml`, which builds
   all platforms, including iOS without a Mac. BUILD_GUIDE.md is rewritten.
-- The iOS libraries need an A13 chip or later (iPhone 11, SE 2). The
-  xcframeworks in the repository still have to be rebuilt.
+- **iOS:** the xcframeworks are rebuilt for C ABI v4 and need an A13 chip or
+  later (iPhone 11, SE 2). The plugin builds with Swift Package Manager as well
+  as CocoaPods; the frameworks moved to `ios/bitnet_flutter_ai/Frameworks/`.
 
 ---
 
