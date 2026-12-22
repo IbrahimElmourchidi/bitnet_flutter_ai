@@ -27,8 +27,8 @@ class Bm25Retriever {
     this.k1 = 1.5,
     this.b = 0.75,
     List<String> Function(String)? tokenize,
-  })  : _tokenize = tokenize ?? defaultTokenize,
-        _chunks = List.unmodifiable(chunks) {
+  }) : _tokenize = tokenize ?? defaultTokenize,
+       _chunks = List.unmodifiable(chunks) {
     _build();
   }
 
@@ -60,9 +60,7 @@ class Bm25Retriever {
       });
     }
 
-    _avgDocLength = n == 0
-        ? 0
-        : _docLengths.fold<int>(0, (a, b) => a + b) / n;
+    _avgDocLength = n == 0 ? 0 : _docLengths.fold<int>(0, (a, b) => a + b) / n;
 
     _idf = <String, double>{};
     df.forEach((term, dfTerm) {
@@ -103,9 +101,7 @@ class Bm25Retriever {
     }
     ranked.sort((a, b) => b.score.compareTo(a.score));
     final top = ranked.take(k);
-    return [
-      for (final h in top) RetrievedChunk(_chunks[h.docId], h.score),
-    ];
+    return [for (final h in top) RetrievedChunk(_chunks[h.docId], h.score)];
   }
 
   /// Splits [text] into lowercase words of any script, without common
@@ -115,24 +111,28 @@ class Bm25Retriever {
   /// the same word differently: no vowel marks or tatweel, one form of alef
   /// (أ إ آ → ا), ة → ه, ى → ي, and no leading "the" (ال, وال, بال, ...).
   static List<String> defaultTokenize(String text) => [
-        for (final m in _word.allMatches(text.toLowerCase()))
-          if (_normalise(m[0]!) case final t
-              when t.isNotEmpty && !_stopwords.contains(t))
-            t,
-      ];
+    for (final m in _word.allMatches(text.toLowerCase()))
+      if (_normalise(m[0]!) case final t
+          when t.isNotEmpty && !_stopwords.contains(t))
+        t,
+  ];
 
   // Letters, digits and combining marks (Arabic vowels, accents); an
   // apostrophe only inside a word ("don't").
-  static final RegExp _word =
-      RegExp(r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:'[\p{L}]+)?", unicode: true);
+  static final RegExp _word = RegExp(
+    r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:'[\p{L}]+)?",
+    unicode: true,
+  );
 
   static final RegExp _arabicLetter = RegExp('[\u0620-\u064A]');
-  static final RegExp _arabicMarks =
-      RegExp('[\u0610-\u061A\u0640\u064B-\u065F\u0670]');
+  static final RegExp _arabicMarks = RegExp(
+    '[\u0610-\u061A\u0640\u064B-\u065F\u0670]',
+  );
   static final RegExp _alef = RegExp('[\u0622\u0623\u0625\u0671]');
   // و / ف / ب / ك + ال, or لل, before at least two more letters.
-  static final RegExp _arabicArticle =
-      RegExp('^(?:[\u0648\u0641\u0628\u0643]?\u0627\u0644|\u0644\u0644)(?=..)');
+  static final RegExp _arabicArticle = RegExp(
+    '^(?:[\u0648\u0641\u0628\u0643]?\u0627\u0644|\u0644\u0644)(?=..)',
+  );
 
   static String _normalise(String word) {
     if (!_arabicLetter.hasMatch(word)) return word;
@@ -148,12 +148,59 @@ class Bm25Retriever {
   /// them). Kept minimal so the retriever stays useful for technical text
   /// where words like "use" / "set" carry meaning.
   static const Set<String> _stopwords = {
-    'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from',
-    'has', 'have', 'in', 'is', 'it', 'its', 'of', 'on', 'or', 'that',
-    'the', 'this', 'to', 'was', 'were', 'will', 'with',
-    'في', 'من', 'علي', 'الي', 'عن', 'مع', 'او', 'ثم', 'ان', 'هو', 'هي',
-    'هذا', 'هذه', 'ذلك', 'تلك', 'ما', 'هل', 'لا', 'قد', 'كان', 'كانت',
-    'ده', 'دي', 'اللي', 'ايه', 'يا',
+    'a',
+    'an',
+    'and',
+    'are',
+    'as',
+    'at',
+    'be',
+    'by',
+    'for',
+    'from',
+    'has',
+    'have',
+    'in',
+    'is',
+    'it',
+    'its',
+    'of',
+    'on',
+    'or',
+    'that',
+    'the',
+    'this',
+    'to',
+    'was',
+    'were',
+    'will',
+    'with',
+    'في',
+    'من',
+    'علي',
+    'الي',
+    'عن',
+    'مع',
+    'او',
+    'ثم',
+    'ان',
+    'هو',
+    'هي',
+    'هذا',
+    'هذه',
+    'ذلك',
+    'تلك',
+    'ما',
+    'هل',
+    'لا',
+    'قد',
+    'كان',
+    'كانت',
+    'ده',
+    'دي',
+    'اللي',
+    'ايه',
+    'يا',
   };
 }
 

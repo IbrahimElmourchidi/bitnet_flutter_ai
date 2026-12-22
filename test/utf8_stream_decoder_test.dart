@@ -53,7 +53,9 @@ void main() {
       final bytes = utf8.encode(text);
       final emojiStart = utf8.encode('hi').length;
       expect(
-        runDecode(sliceUtf8(text, [emojiStart + 1, emojiStart + 2, emojiStart + 3])),
+        runDecode(
+          sliceUtf8(text, [emojiStart + 1, emojiStart + 2, emojiStart + 3]),
+        ),
         text,
       );
       expect(bytes.length, 2 + 4 + 1);

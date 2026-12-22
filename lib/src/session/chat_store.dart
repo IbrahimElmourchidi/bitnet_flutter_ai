@@ -1,6 +1,7 @@
 import 'chat_store_default_dart.dart'
     if (dart.library.js_interop) 'chat_store_default_web.dart'
-    if (dart.library.ui) 'chat_store_default_flutter.dart' as platform;
+    if (dart.library.ui) 'chat_store_default_flutter.dart'
+    as platform;
 
 /// A saved KV-cache snapshot: the file the engine reads, and what
 /// `BitNetSession` recorded about it when it was written.
@@ -93,8 +94,7 @@ class MemoryChatStore implements ChatStore {
   }
 
   @override
-  Future<String?> snapshotWritePath() async =>
-      snapshots ? _snapshotPath : null;
+  Future<String?> snapshotWritePath() async => snapshots ? _snapshotPath : null;
 
   @override
   Future<void> commitSnapshot(Map<String, Object?> meta) async {

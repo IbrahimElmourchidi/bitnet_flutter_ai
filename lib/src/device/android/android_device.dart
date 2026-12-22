@@ -13,10 +13,14 @@ abstract final class AndroidDevice {
 
   static DeviceHealth health() {
     final ctx = _context();
-    final am = _service(ctx, Context.ACTIVITY_SERVICE)
-        ?.as(ActivityManager.type, releaseOriginal: true);
-    final pm = _service(ctx, Context.POWER_SERVICE)
-        ?.as(PowerManager.type, releaseOriginal: true);
+    final am = _service(
+      ctx,
+      Context.ACTIVITY_SERVICE,
+    )?.as(ActivityManager.type, releaseOriginal: true);
+    final pm = _service(
+      ctx,
+      Context.POWER_SERVICE,
+    )?.as(PowerManager.type, releaseOriginal: true);
     ctx.release();
     try {
       var total = 0;
@@ -91,13 +95,11 @@ abstract final class AndroidDevice {
   }
 
   static ThermalState _thermal(int status) => switch (status) {
-        PowerManager.THERMAL_STATUS_NONE => ThermalState.nominal,
-        PowerManager.THERMAL_STATUS_LIGHT ||
-        PowerManager.THERMAL_STATUS_MODERATE =>
-          ThermalState.fair,
-        PowerManager.THERMAL_STATUS_SEVERE => ThermalState.serious,
-        _ when status > PowerManager.THERMAL_STATUS_SEVERE =>
-          ThermalState.critical,
-        _ => ThermalState.unknown,
-      };
+    PowerManager.THERMAL_STATUS_NONE => ThermalState.nominal,
+    PowerManager.THERMAL_STATUS_LIGHT ||
+    PowerManager.THERMAL_STATUS_MODERATE => ThermalState.fair,
+    PowerManager.THERMAL_STATUS_SEVERE => ThermalState.serious,
+    _ when status > PowerManager.THERMAL_STATUS_SEVERE => ThermalState.critical,
+    _ => ThermalState.unknown,
+  };
 }

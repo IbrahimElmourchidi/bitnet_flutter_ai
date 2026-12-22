@@ -34,8 +34,10 @@ final _msgBool = objc.msgSendPointer
     .asFunction<bool Function(_Obj, _Sel)>();
 final _msgSetResource = objc.msgSendPointer
     .cast<
-        ffi.NativeFunction<
-            ffi.Bool Function(_Obj, _Sel, _Obj, _Obj, ffi.Pointer<_Obj>)>>()
+      ffi.NativeFunction<
+        ffi.Bool Function(_Obj, _Sel, _Obj, _Obj, ffi.Pointer<_Obj>)
+      >
+    >()
     .asFunction<bool Function(_Obj, _Sel, _Obj, _Obj, ffi.Pointer<_Obj>)>();
 
 /// `size_t os_proc_available_memory(void)` (libSystem, iOS 13+): bytes this
@@ -44,7 +46,8 @@ int Function()? _osProcAvailableMemory() {
   try {
     return ffi.DynamicLibrary.process()
         .lookupFunction<ffi.Size Function(), int Function()>(
-            'os_proc_available_memory');
+          'os_proc_available_memory',
+        );
   } catch (_) {
     return null; // macOS / older iOS
   }
@@ -79,14 +82,20 @@ abstract final class AppleDevice {
     final url = objc.NSURL.fileURLWithPath(objc.NSString(path));
     final yes = objc.NSNumber.alloc().initWithBool(true);
     final key = _backupKey();
-    return _msgSetResource(url.ref.pointer, _selSetResource, yes.ref.pointer,
-        key.ref.pointer, ffi.nullptr);
+    return _msgSetResource(
+      url.ref.pointer,
+      _selSetResource,
+      yes.ref.pointer,
+      key.ref.pointer,
+      ffi.nullptr,
+    );
   }
 
   static objc.NSString _backupKey() {
     try {
-      final sym = ffi.DynamicLibrary.process()
-          .lookup<_Obj>('NSURLIsExcludedFromBackupKey');
+      final sym = ffi.DynamicLibrary.process().lookup<_Obj>(
+        'NSURLIsExcludedFromBackupKey',
+      );
       return objc.NSString.fromPointer(sym.value, retain: true, release: true);
     } catch (_) {
       // The constant's value is its own name.

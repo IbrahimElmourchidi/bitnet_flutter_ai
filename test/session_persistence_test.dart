@@ -11,51 +11,75 @@ import 'support/fake_engine.dart';
 
 /// A model with another chat template than the default one.
 final _otherModel = BitNetCatalog.all.firstWhere(
-    (m) => m.chatTemplate != BitNetCatalog.defaultModel.chatTemplate);
+  (m) => m.chatTemplate != BitNetCatalog.defaultModel.chatTemplate,
+);
 
 Future<void> _say(BitNetSession s, String text) => s.chat(text).drain<void>();
 
 void main() {
   group('toJson / fromJson', () {
-    test('round trip restores everything, and the next prompt is identical',
-        () async {
-      // The reply ends in a newline that the displayed text trims: the
-      // restored prompt must still render it as generated.
-      final engine = FakeEngine(tokens: [' Hi', ' there', '\n']);
-      final a = BitNetSession(
-          engine: engine, systemPrompt: 'Be brief.', summarizeDroppedTurns: false)
-        ..addFact('Name: Sam');
-      await _say(a, 'hello');
-      await _say(a, 'again');
+    test(
+      'round trip restores everything, and the next prompt is identical',
+      () async {
+        // The reply ends in a newline that the displayed text trims: the
+        // restored prompt must still render it as generated.
+        final engine = FakeEngine(tokens: [' Hi', ' there', '\n']);
+        final a = BitNetSession(
+          engine: engine,
+          systemPrompt: 'Be brief.',
+          summarizeDroppedTurns: false,
+        )..addFact('Name: Sam');
+        await _say(a, 'hello');
+        await _say(a, 'again');
 
-      // Through real JSON text, as a store would keep it.
-      final json = jsonDecode(jsonEncode(a.toJson())) as Map<String, Object?>;
-      final b = BitNetSession.fromJson(json,
+        // Through real JSON text, as a store would keep it.
+        final json = jsonDecode(jsonEncode(a.toJson())) as Map<String, Object?>;
+        final b = BitNetSession.fromJson(
+          json,
           engine: FakeEngine(tokens: [' Hi', ' there', '\n']),
-          summarizeDroppedTurns: false);
+          summarizeDroppedTurns: false,
+        );
 
-      expect(b.systemPrompt, 'Be brief.');
-      expect(b.facts, ['Name: Sam']);
-      expect(b.transcript.map((m) => m.text).toList(),
-          ['hello', 'Hi there', 'again', 'Hi there']);
-      expect(b.transcript.map((m) => m.at).toList(),
-          a.transcript.map((m) => m.at).toList());
-      expect(b.history.map((t) => t.content).toList(),
-          a.history.map((t) => t.content).toList());
+        expect(b.systemPrompt, 'Be brief.');
+        expect(b.facts, ['Name: Sam']);
+        expect(b.transcript.map((m) => m.text).toList(), [
+          'hello',
+          'Hi there',
+          'again',
+          'Hi there',
+        ]);
+        expect(
+          b.transcript.map((m) => m.at).toList(),
+          a.transcript.map((m) => m.at).toList(),
+        );
+        expect(
+          b.history.map((t) => t.content).toList(),
+          a.history.map((t) => t.content).toList(),
+        );
 
-      await _say(a, 'third');
-      await _say(b, 'third');
-      expect((b.engine! as FakeEngine).lastPrompt, engine.lastPrompt);
-      expect(engine.lastPrompt, contains('BITNETAssistant: Hi there\n<|eot_id|>'));
-    });
+        await _say(a, 'third');
+        await _say(b, 'third');
+        expect((b.engine! as FakeEngine).lastPrompt, engine.lastPrompt);
+        expect(
+          engine.lastPrompt,
+          contains('BITNETAssistant: Hi there\n<|eot_id|>'),
+        );
+      },
+    );
 
     test('a newer format, or a malformed one, is a FormatException', () {
-      expect(() => BitNetSession.fromJson({'format': 99}),
-          throwsA(isA<FormatException>()));
-      expect(() => BitNetSession.fromJson({'format': 1, 'window': 'nope'}),
-          throwsA(isA<FormatException>()));
-      expect(() => BitNetSession.fromJson({'nothing': true}),
-          throwsA(isA<FormatException>()));
+      expect(
+        () => BitNetSession.fromJson({'format': 99}),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => BitNetSession.fromJson({'format': 1, 'window': 'nope'}),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => BitNetSession.fromJson({'nothing': true}),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     test('turns dropped but not yet summarised survive a restart', () async {
@@ -84,7 +108,11 @@ void main() {
   group('store', () {
     test('autoSave writes after every turn and change', () async {
       final store = MemoryChatStore();
-      final s = BitNetSession(engine: FakeEngine(), store: store, autoSave: true);
+      final s = BitNetSession(
+        engine: FakeEngine(),
+        store: store,
+        autoSave: true,
+      );
       await _say(s, 'one');
       await _say(s, 'two');
       await s.undoLastExchange();
@@ -106,8 +134,7 @@ void main() {
       expect(() => BitNetSession().save(), throwsA(isA<StateError>()));
     });
 
-    test('open() continues the saved chat and restores the snapshot',
-        () async {
+    test('open() continues the saved chat and restores the snapshot', () async {
       final store = MemoryChatStore();
       final engine = FakeEngine();
       final a = await BitNetSession.open(engine: engine, store: store);
@@ -152,9 +179,13 @@ void main() {
       await store.write({'format': 1});
       await File((await store.snapshotWritePath())!).writeAsString('kv');
       await store.commitSnapshot({'tokens': 2});
-      expect(chatDir.listSync().map((e) => e.uri.pathSegments.last), ['chat.json']);
-      expect(kvDir.listSync().map((e) => e.uri.pathSegments.last).toSet(),
-          {'chat.kv', 'chat.kv.json'});
+      expect(chatDir.listSync().map((e) => e.uri.pathSegments.last), [
+        'chat.json',
+      ]);
+      expect(kvDir.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
+        'chat.kv',
+        'chat.kv.json',
+      });
       expect((await store.readSnapshot())!.path, startsWith(kvDir.path));
     });
   });
@@ -236,8 +267,10 @@ void main() {
     });
 
     test('detachEngine stops a running turn first', () async {
-      final engine =
-          FakeEngine(reply: 'long reply', perToken: const Duration(milliseconds: 5));
+      final engine = FakeEngine(
+        reply: 'long reply',
+        perToken: const Duration(milliseconds: 5),
+      );
       final s = BitNetSession(engine: engine);
       final turn = s.chat('go').join();
       await Future<void>.delayed(const Duration(milliseconds: 12));
@@ -253,8 +286,11 @@ void main() {
       final store = MemoryChatStore();
       final engine = FakeEngine();
       final s = BitNetSession(
-          engine: engine, store: store, autoSave: true, systemPrompt: 'sys')
-        ..addFact('Name: Sam');
+        engine: engine,
+        store: store,
+        autoSave: true,
+        systemPrompt: 'sys',
+      )..addFact('Name: Sam');
       await _say(s, 'hi');
       await s.persist();
       await s.clear();

@@ -26,7 +26,10 @@ Future<ChatStore> defaultChatStore() async {
     snapshots = Directory('${support.path}/bitnet_chat_cache');
     await snapshots.create(recursive: true);
     if (!AppleDevice.excludeFromBackup(snapshots.path)) {
-      BitNetLog.log('session', 'could not exclude ${snapshots.path} from backup');
+      BitNetLog.log(
+        'session',
+        'could not exclude ${snapshots.path} from backup',
+      );
     }
   } else {
     snapshots = chat;

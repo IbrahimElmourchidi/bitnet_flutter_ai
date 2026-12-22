@@ -9,9 +9,9 @@ import 'package:bitnet_flutter_ai/src/ffi/cpu_features.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 List<CpuCore> _cores(Map<int, int> countBySpeed) => [
-      for (final MapEntry(key: speed, value: count) in countBySpeed.entries)
-        for (var i = 0; i < count; i++) CpuCore(speed),
-    ];
+  for (final MapEntry(key: speed, value: count) in countBySpeed.entries)
+    for (var i = 0; i < count; i++) CpuCore(speed),
+];
 
 void main() {
   group('threads', () {
@@ -55,19 +55,25 @@ void main() {
     });
 
     test('this machine gets a sane number', () {
-      expect(CpuTopology.inferenceThreads,
-          inInclusiveRange(1, Platform.numberOfProcessors));
+      expect(
+        CpuTopology.inferenceThreads,
+        inInclusiveRange(1, Platform.numberOfProcessors),
+      );
     });
   });
 
   test('reads CPU features from /proc/cpuinfo', () {
     expect(
-      CpuFeatures.parseCpuInfo('processor\t: 0\nBogoMIPS\t: 38.40\n'
-          'Features\t: fp asimd aes crc32 atomics asimddp\nCPU part\t: 0xd05\n'),
+      CpuFeatures.parseCpuInfo(
+        'processor\t: 0\nBogoMIPS\t: 38.40\n'
+        'Features\t: fp asimd aes crc32 atomics asimddp\nCPU part\t: 0xd05\n',
+      ),
       containsAll(['asimd', 'asimddp']),
     );
-    expect(CpuFeatures.parseCpuInfo('flags\t\t: fpu sse4_2 avx2 fma'),
-        isNot(contains('bmi2')));
+    expect(
+      CpuFeatures.parseCpuInfo('flags\t\t: fpu sse4_2 avx2 fma'),
+      isNot(contains('bmi2')),
+    );
     expect(CpuFeatures.parseCpuInfo(''), isNull);
   });
 

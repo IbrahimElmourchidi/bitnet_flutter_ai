@@ -83,7 +83,8 @@ class BitNetRag {
   static String _packContext(List<RetrievedChunk> hits, int maxChars) {
     final buf = StringBuffer();
     for (final h in hits) {
-      final block = '[${h.chunk.source}#${h.chunk.chunkIndex}]\n${h.chunk.text}';
+      final block =
+          '[${h.chunk.source}#${h.chunk.chunkIndex}]\n${h.chunk.text}';
       if (buf.length + block.length + 2 > maxChars) {
         if (buf.isEmpty) {
           // Even one chunk exceeds the budget — truncate it.

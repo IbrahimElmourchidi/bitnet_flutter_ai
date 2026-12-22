@@ -54,7 +54,8 @@ abstract final class CpuTopology {
       final siblings = read('cpu$i/topology/thread_siblings_list');
       if (siblings == null) return null;
       if (!seen.add(siblings)) continue; // another thread of a counted core
-      final speed = read('cpu$i/cpu_capacity') ??
+      final speed =
+          read('cpu$i/cpu_capacity') ??
           read('cpu$i/cpufreq/cpuinfo_max_freq') ??
           '';
       cores.add(CpuCore(int.tryParse(speed) ?? 0));
@@ -66,7 +67,9 @@ abstract final class CpuTopology {
   static int threadsFor(List<CpuCore> cores) {
     final fastest = cores.map((c) => c.speed).reduce(math.max);
     // A core at half the speed of the fastest one or less is a "small" core.
-    final fast = cores.where((c) => c.speed * 2 > fastest || fastest == 0).length;
+    final fast = cores
+        .where((c) => c.speed * 2 > fastest || fastest == 0)
+        .length;
     final hasSmall = fast < cores.length;
     // With small cores around, those run the app; otherwise leave it some.
     final threads = hasSmall

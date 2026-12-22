@@ -1,4 +1,3 @@
-
 import 'package:bitnet_flutter_ai/bitnet_flutter_ai.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,8 +19,10 @@ void main() {
 
     test('system prompt is included in formatted prompt', () async {
       final engine = FakeEngine();
-      final session =
-          BitNetSession(engine: engine, systemPrompt: 'You are helpful.');
+      final session = BitNetSession(
+        engine: engine,
+        systemPrompt: 'You are helpful.',
+      );
       await session.chat('Hi').toList();
       // bitnetLabeled template: the system prompt is folded into the first
       // Human turn, and the prompt ends on an open assistant cue. No
@@ -31,13 +32,13 @@ void main() {
       expect(engine.lastPrompt, endsWith('BITNETAssistant:'));
     });
 
-    test('hallucinated turn-opener in reply is stripped before entering history',
-        () async {
+    test('hallucinated turn-opener in reply is stripped before entering history', () async {
       // Simulate the reported failure: the engine streams a reply that runs on
       // into a fabricated user turn. Only the real answer must land in history,
       // so the next turn's prompt is not poisoned.
       final engine = FakeEngine(
-        reply: 'Hello! I am BITNETAssistant.\n\n'
+        reply:
+            'Hello! I am BITNETAssistant.\n\n'
             'User: What are the best ways to reduce stress?\n'
             'ANSWER: Take a walk.',
       );
@@ -49,22 +50,26 @@ void main() {
       expect(session.history.last.content, isNot(contains('ANSWER:')));
     });
 
-    test('past replies are rendered exactly as generated (KV cache reuse)',
-        () async {
-      // The model writes its own leading space after the cue; the next
-      // prompt must contain the reply byte-for-byte as generated so it
-      // tokenizes the same way, while history and the stream are trimmed.
-      final engine = FakeEngine(tokens: [' Start', ' here', '.\n']);
-      final session = BitNetSession(engine: engine);
-      final pieces = await session.chat('Hi').toList();
-      expect(pieces.first, 'Start', reason: 'no leading space in the stream');
-      expect(session.history.last.content, 'Start here.');
+    test(
+      'past replies are rendered exactly as generated (KV cache reuse)',
+      () async {
+        // The model writes its own leading space after the cue; the next
+        // prompt must contain the reply byte-for-byte as generated so it
+        // tokenizes the same way, while history and the stream are trimmed.
+        final engine = FakeEngine(tokens: [' Start', ' here', '.\n']);
+        final session = BitNetSession(engine: engine);
+        final pieces = await session.chat('Hi').toList();
+        expect(pieces.first, 'Start', reason: 'no leading space in the stream');
+        expect(session.history.last.content, 'Start here.');
 
-      engine.reply = 'ok';
-      await session.chat('Next').toList();
-      expect(engine.lastPrompt,
-          contains('BITNETAssistant: Start here.\n<|eot_id|>Human: Next'));
-    });
+        engine.reply = 'ok';
+        await session.chat('Next').toList();
+        expect(
+          engine.lastPrompt,
+          contains('BITNETAssistant: Start here.\n<|eot_id|>Human: Next'),
+        );
+      },
+    );
 
     test('a reply that is only whitespace rolls the user turn back', () async {
       final session = BitNetSession(engine: FakeEngine(tokens: [' ', '\n']));
@@ -150,9 +155,14 @@ void main() {
     test('ask retrieves relevant context and forwards to assist', () async {
       final engine = FakeEngine(reply: 'final answer');
       final session = BitNetSession(engine: engine);
-      final source = InMemoryKnowledgeSource(documents: [
-        (source: 'kb', text: 'BitNet is a 1.58-bit LLM. Flutter is a UI toolkit.'),
-      ]);
+      final source = InMemoryKnowledgeSource(
+        documents: [
+          (
+            source: 'kb',
+            text: 'BitNet is a 1.58-bit LLM. Flutter is a UI toolkit.',
+          ),
+        ],
+      );
       final rag = BitNetRag(session: session, source: source);
       final res = await rag.ask('What is BitNet?');
       expect(res.answer, 'final answer');

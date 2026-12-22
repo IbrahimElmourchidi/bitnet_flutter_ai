@@ -15,11 +15,15 @@ import 'engine_native.dart';
 ///
 /// Selected by the conditional import in `bitnet_engine.dart`.
 BitNetEngine createEngine({required BitNetModelInfo model, int? threads}) =>
-    NativeEngine(model,
-        resolveModelPath: (m, _) async => _findModel(m), threads: threads);
+    NativeEngine(
+      model,
+      resolveModelPath: (m, _) async => _findModel(m),
+      threads: threads,
+    );
 
 String _findModel(BitNetModelInfo model) {
-  final home = Platform.environment['HOME'] ??
+  final home =
+      Platform.environment['HOME'] ??
       Platform.environment['USERPROFILE'] ??
       '.';
   final dirs = [
@@ -31,6 +35,8 @@ String _findModel(BitNetModelInfo model) {
     if (file.existsSync()) return file.path;
   }
   throw BitNetInitException(
-      message: '${model.ggufFileName} not found in ${dirs.join(', ')}. '
-          'Download it from ${model.ggufDownloadUrl}, or set BITNET_MODEL_DIR.');
+    message:
+        '${model.ggufFileName} not found in ${dirs.join(', ')}. '
+        'Download it from ${model.ggufDownloadUrl}, or set BITNET_MODEL_DIR.',
+  );
 }

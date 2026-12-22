@@ -7,7 +7,8 @@ import 'chat_store_file.dart';
 /// `~/.local/share/bitnet_flutter_ai/chat`.
 Future<ChatStore> defaultChatStore() async {
   final env = Platform.environment;
-  final dir = env['BITNET_CHAT_DIR'] ??
+  final dir =
+      env['BITNET_CHAT_DIR'] ??
       '${env['HOME'] ?? env['USERPROFILE'] ?? '.'}/.local/share/bitnet_flutter_ai/chat';
   return FileChatStore(Directory(dir));
 }

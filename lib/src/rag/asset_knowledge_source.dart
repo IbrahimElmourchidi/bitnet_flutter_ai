@@ -52,10 +52,8 @@ class InMemoryKnowledgeSource implements KnowledgeSource {
   final TextChunker chunker;
   List<KnowledgeChunk>? _cached;
 
-  InMemoryKnowledgeSource({
-    required this.documents,
-    TextChunker? chunker,
-  }) : chunker = chunker ?? const TextChunker();
+  InMemoryKnowledgeSource({required this.documents, TextChunker? chunker})
+    : chunker = chunker ?? const TextChunker();
 
   @override
   Future<List<KnowledgeChunk>> chunks() async {

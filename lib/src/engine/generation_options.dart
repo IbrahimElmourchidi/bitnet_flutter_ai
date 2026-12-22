@@ -87,13 +87,13 @@ final class GenerationOptions {
     this.stop = const [],
     this.addBos = true,
     this.cacheSlot = 0,
-  })  : assert(cacheSlot >= 0),
-        temperature = 0,
-        topK = 0,
-        topP = 1,
-        repeatPenalty = 1,
-        repeatLastN = 0,
-        seed = 0;
+  }) : assert(cacheSlot >= 0),
+       temperature = 0,
+       topK = 0,
+       topP = 1,
+       repeatPenalty = 1,
+       repeatLastN = 0,
+       seed = 0;
 
   /// Whether decoding is greedy (deterministic).
   bool get isGreedy => temperature <= 0;
@@ -111,20 +111,19 @@ final class GenerationOptions {
     List<String>? stop,
     bool? addBos,
     int? cacheSlot,
-  }) =>
-      GenerationOptions(
-        maxNewTokens: maxNewTokens ?? this.maxNewTokens,
-        temperature: temperature ?? this.temperature,
-        topK: topK ?? this.topK,
-        topP: topP ?? this.topP,
-        repeatPenalty: repeatPenalty ?? this.repeatPenalty,
-        repeatLastN: repeatLastN ?? this.repeatLastN,
-        seed: seed ?? this.seed,
-        grammar: clearGrammar ? null : (grammar ?? this.grammar),
-        stop: stop ?? this.stop,
-        addBos: addBos ?? this.addBos,
-        cacheSlot: cacheSlot ?? this.cacheSlot,
-      );
+  }) => GenerationOptions(
+    maxNewTokens: maxNewTokens ?? this.maxNewTokens,
+    temperature: temperature ?? this.temperature,
+    topK: topK ?? this.topK,
+    topP: topP ?? this.topP,
+    repeatPenalty: repeatPenalty ?? this.repeatPenalty,
+    repeatLastN: repeatLastN ?? this.repeatLastN,
+    seed: seed ?? this.seed,
+    grammar: clearGrammar ? null : (grammar ?? this.grammar),
+    stop: stop ?? this.stop,
+    addBos: addBos ?? this.addBos,
+    cacheSlot: cacheSlot ?? this.cacheSlot,
+  );
 
   /// Whether two option sets configure the native sampler identically (the
   /// worker skips rebuilding it when they do).

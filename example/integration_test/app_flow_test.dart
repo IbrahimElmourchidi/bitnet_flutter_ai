@@ -9,8 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-Future<void> _pumpUntil(WidgetTester tester, Finder f,
-    {Duration timeout = const Duration(minutes: 5)}) async {
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  Finder f, {
+  Duration timeout = const Duration(minutes: 5),
+}) async {
   final end = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(end)) {
     await tester.pump(const Duration(milliseconds: 500));
@@ -22,8 +25,9 @@ Future<void> _pumpUntil(WidgetTester tester, Finder f,
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('load → extract shows a parsed expense with confidence',
-      (tester) async {
+  testWidgets('load → extract shows a parsed expense with confidence', (
+    tester,
+  ) async {
     if (!await ModelCache.isCached(BitNetCatalog.defaultModel)) {
       markTestSkipped('model not in cache');
       return;
@@ -33,21 +37,29 @@ void main() {
     await _pumpUntil(tester, find.text('Available RAM'));
 
     await tester.dragUntilVisible(
-        find.text('Load model'), find.byType(ListView).first, const Offset(0, -300));
+      find.text('Load model'),
+      find.byType(ListView).first,
+      const Offset(0, -300),
+    );
     await tester.tap(find.text('Load model'));
     await _pumpUntil(tester, find.text('Ready'));
 
     // The button replaces the estimate with the measured speed.
-    await tester.dragUntilVisible(find.text('Measure speed'),
-        find.byType(ListView).first, const Offset(0, -100));
+    await tester.dragUntilVisible(
+      find.text('Measure speed'),
+      find.byType(ListView).first,
+      const Offset(0, -100),
+    );
     await tester.tap(find.text('Measure speed'));
     await _pumpUntil(tester, find.text('Measuring…'));
     await _pumpUntil(tester, find.text('Measure speed'));
     final speed = (await SpeedStore.all())[BitNetCatalog.defaultModel.id];
     final device = await DeviceProfile.current();
     // ignore: avoid_print
-    print('$device: measured $speed tok/s, estimated '
-        '${device.estimateTokensPerSecond(BitNetCatalog.defaultModel)}');
+    print(
+      '$device: measured $speed tok/s, estimated '
+      '${device.estimateTokensPerSecond(BitNetCatalog.defaultModel)}',
+    );
     expect(speed, isNotNull);
 
     await tester.tap(find.text('Extract'));
@@ -60,6 +72,8 @@ void main() {
     // ignore: avoid_print
     print('SCREENSHOT_NOW');
     await tester.pump(const Duration(seconds: 1));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 15)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 15)),
+    );
   }, timeout: const Timeout(Duration(minutes: 15)));
 }

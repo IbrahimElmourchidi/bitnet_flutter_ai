@@ -41,27 +41,32 @@ class NativeLibrary implements InferenceBackend {
   ///
   /// Throws [BitNetLibraryLoadException] if the library cannot be loaded or is
   /// a stale build that predates ABI v[kBnAbiVersion].
-  factory NativeLibrary.open({EngineBackend backend = EngineBackend.bitnetCpp}) {
+  factory NativeLibrary.open({
+    EngineBackend backend = EngineBackend.bitnetCpp,
+  }) {
     final BitNetBindings b;
     try {
       b = BitNetBindings(_openLib(backend));
     } on ArgumentError catch (e) {
       throw BitNetLibraryLoadException(
-          'Failed to load ${backend.name} native library: $e');
+        'Failed to load ${backend.name} native library: $e',
+      );
     }
     final int version;
     try {
       version = b.bn_abi_version();
     } on ArgumentError {
       throw BitNetLibraryLoadException(
-          'The ${backend.name} native library predates bn ABI v$kBnAbiVersion '
-          '(no bn_abi_version symbol). Rebuild it with the tool/build_*.sh '
-          'scripts of this package version.');
+        'The ${backend.name} native library predates bn ABI v$kBnAbiVersion '
+        '(no bn_abi_version symbol). Rebuild it with the tool/build_*.sh '
+        'scripts of this package version.',
+      );
     }
     if (version != kBnAbiVersion) {
       throw BitNetLibraryLoadException(
-          'The ${backend.name} native library implements bn ABI v$version; '
-          'this package needs v$kBnAbiVersion. Rebuild the native libraries.');
+        'The ${backend.name} native library implements bn ABI v$version; '
+        'this package needs v$kBnAbiVersion. Rebuild the native libraries.',
+      );
     }
     return NativeLibrary._(b);
   }
@@ -85,12 +90,16 @@ class NativeLibrary implements InferenceBackend {
         EngineBackend.bitnetCpp => 'bitnet_bridge',
         EngineBackend.prismQ2 => 'prism_bridge',
       };
-      if (Platform.isLinux && Abi.current() == Abi.linuxX64 && !CpuFeatures.avx2) {
+      if (Platform.isLinux &&
+          Abi.current() == Abi.linuxX64 &&
+          !CpuFeatures.avx2) {
         throw const BitNetLibraryLoadException(
-            'This CPU has no AVX2 instructions, which the native library '
-            'needs. Rebuild it for this CPU (BUILD_GUIDE.md).');
+          'This CPU has no AVX2 instructions, which the native library '
+          'needs. Rebuild it for this CPU (BUILD_GUIDE.md).',
+        );
       }
-      final baseline = Platform.isAndroid &&
+      final baseline =
+          Platform.isAndroid &&
           Abi.current() == Abi.androidArm64 &&
           !CpuFeatures.armDotProduct;
       final file = 'lib$name${baseline ? '_v80' : ''}.so';
@@ -100,8 +109,9 @@ class NativeLibrary implements InferenceBackend {
 
     if (Platform.isIOS && !CpuFeatures.armDotProduct) {
       throw const BitNetLibraryLoadException(
-          'The native library needs an A13 chip or later (iPhone 11, '
-          'iPhone SE 2).');
+        'The native library needs an A13 chip or later (iPhone 11, '
+        'iPhone SE 2).',
+      );
     }
     if (backend == EngineBackend.prismQ2) {
       if (Platform.isMacOS) return DynamicLibrary.open('libprism_bridge.dylib');
@@ -114,7 +124,8 @@ class NativeLibrary implements InferenceBackend {
         return DynamicLibrary.open('prism_bridge.framework/prism_bridge');
       }
       throw BitNetLibraryLoadException(
-          'PrismML backend unsupported on ${Platform.operatingSystem}');
+        'PrismML backend unsupported on ${Platform.operatingSystem}',
+      );
     }
 
     // Statically linked into the app binary on iOS.
@@ -122,7 +133,8 @@ class NativeLibrary implements InferenceBackend {
     if (Platform.isMacOS) return DynamicLibrary.open('libbitnet_bridge.dylib');
     if (Platform.isWindows) return DynamicLibrary.open('bitnet_bridge.dll');
     throw BitNetLibraryLoadException(
-        'Unsupported platform: ${Platform.operatingSystem}');
+      'Unsupported platform: ${Platform.operatingSystem}',
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -150,7 +162,9 @@ class NativeLibrary implements InferenceBackend {
   void setAbortFlag(int address) {
     _requireContext();
     _b.bn_set_abort_flag(
-        _ctx, address == 0 ? nullptr : Pointer<Int32>.fromAddress(address));
+      _ctx,
+      address == 0 ? nullptr : Pointer<Int32>.fromAddress(address),
+    );
   }
 
   @override
@@ -186,17 +200,25 @@ class NativeLibrary implements InferenceBackend {
     return using((arena) {
       final promptPtr = prompt.toNativeUtf8(allocator: arena).cast<Char>();
       final errPtr = arena<Pointer<Char>>()..value = nullptr;
-      final rc =
-          _b.bn_prompt_slot(_ctx, promptPtr, addBos ? 1 : 0, slot, errPtr);
+      final rc = _b.bn_prompt_slot(
+        _ctx,
+        promptPtr,
+        addBos ? 1 : 0,
+        slot,
+        errPtr,
+      );
       if (rc == 0) return PromptStatus.ok;
       if (rc == _kBnAborted) return PromptStatus.aborted;
       final nativeErr = _readAndFreeErr(errPtr.value);
       if (nativeErr != null && nativeErr.startsWith(_kPromptTooLong)) {
         throw BitNetPromptTooLongException(
-            nativeErr.substring(_kPromptTooLong.length).trim());
+          nativeErr.substring(_kPromptTooLong.length).trim(),
+        );
       }
       throw BitNetInferenceException(
-          message: 'bn_prompt failed', nativeError: nativeErr);
+        message: 'bn_prompt failed',
+        nativeError: nativeErr,
+      );
     });
   }
 
@@ -218,8 +240,9 @@ class NativeLibrary implements InferenceBackend {
     }
     // Copy (asTypedList is a view of native memory) before freeing.
     final utf8Ptr = tokenPtr.cast<Utf8>();
-    final bytes =
-        Uint8List.fromList(utf8Ptr.cast<Uint8>().asTypedList(utf8Ptr.length));
+    final bytes = Uint8List.fromList(
+      utf8Ptr.cast<Uint8>().asTypedList(utf8Ptr.length),
+    );
     _b.bn_free_string(tokenPtr);
     return NextToken(bytes, _logprob.value);
   }
@@ -229,7 +252,10 @@ class NativeLibrary implements InferenceBackend {
     _requireContext();
     return using((arena) {
       final n = _b.bn_token_count(
-          _ctx, text.toNativeUtf8(allocator: arena).cast<Char>(), addBos ? 1 : 0);
+        _ctx,
+        text.toNativeUtf8(allocator: arena).cast<Char>(),
+        addBos ? 1 : 0,
+      );
       if (n < 0) {
         throw const BitNetInferenceException(message: 'bn_token_count failed');
       }
@@ -238,10 +264,12 @@ class NativeLibrary implements InferenceBackend {
   }
 
   @override
-  int get lastPromptReused => _ctx == nullptr ? 0 : _b.bn_last_prompt_reused(_ctx);
+  int get lastPromptReused =>
+      _ctx == nullptr ? 0 : _b.bn_last_prompt_reused(_ctx);
 
   @override
-  int get lastPromptTokens => _ctx == nullptr ? 0 : _b.bn_last_prompt_tokens(_ctx);
+  int get lastPromptTokens =>
+      _ctx == nullptr ? 0 : _b.bn_last_prompt_tokens(_ctx);
 
   @override
   int saveSlot(int slot, String path) {
@@ -249,11 +277,16 @@ class NativeLibrary implements InferenceBackend {
     return using((arena) {
       final errPtr = arena<Pointer<Char>>()..value = nullptr;
       final n = _b.bn_slot_save(
-          _ctx, slot, path.toNativeUtf8(allocator: arena).cast<Char>(), errPtr);
+        _ctx,
+        slot,
+        path.toNativeUtf8(allocator: arena).cast<Char>(),
+        errPtr,
+      );
       if (n < 0) {
         throw BitNetInferenceException(
-            message: 'bn_slot_save failed',
-            nativeError: _readAndFreeErr(errPtr.value));
+          message: 'bn_slot_save failed',
+          nativeError: _readAndFreeErr(errPtr.value),
+        );
       }
       return n;
     });
@@ -265,11 +298,16 @@ class NativeLibrary implements InferenceBackend {
     return using((arena) {
       final errPtr = arena<Pointer<Char>>()..value = nullptr;
       final n = _b.bn_slot_load(
-          _ctx, slot, path.toNativeUtf8(allocator: arena).cast<Char>(), errPtr);
+        _ctx,
+        slot,
+        path.toNativeUtf8(allocator: arena).cast<Char>(),
+        errPtr,
+      );
       if (n < 0) {
         throw BitNetInferenceException(
-            message: 'bn_slot_load failed',
-            nativeError: _readAndFreeErr(errPtr.value));
+          message: 'bn_slot_load failed',
+          nativeError: _readAndFreeErr(errPtr.value),
+        );
       }
       return n;
     });

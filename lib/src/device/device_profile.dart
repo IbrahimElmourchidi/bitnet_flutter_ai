@@ -61,8 +61,9 @@ class DeviceProfile {
     int? inferenceThreads,
     this.hasFastSimd = true,
     this.cpuSpeed,
-  }) : inferenceThreads = inferenceThreads ??
-            (cpuCores <= 4 ? cpuCores : (cpuCores <= 16 ? cpuCores ~/ 2 : 8));
+  }) : inferenceThreads =
+           inferenceThreads ??
+           (cpuCores <= 4 ? cpuCores : (cpuCores <= 16 ? cpuCores ~/ 2 : 8));
 
   /// Captures the current device's profile.
   ///
@@ -152,8 +153,10 @@ class DeviceProfile {
   double estimateTokensPerSecond(BitNetModelInfo model) {
     // The WASM build is single-threaded and scalar.
     if (_archFamily() == _Arch.wasm) {
-      return (_webTokensPerSecond * _refParamsB / model.paramsBillion)
-          .clamp(0.1, 60.0);
+      return (_webTokensPerSecond * _refParamsB / model.paramsBillion).clamp(
+        0.1,
+        60.0,
+      );
     }
 
     // 1. One core against the reference laptop's.
@@ -161,17 +164,18 @@ class DeviceProfile {
     final arch = _archFamily();
     final coreScale = speed != null
         // Same scalar speed, but its vector unit does less per clock.
-        ? speed / referenceCpuSpeed *
-            (arch == _Arch.x64
-                ? (hasFastSimd ? 1.0 : _scalarScale)
-                : (hasFastSimd ? 0.6 : 0.3))
+        ? speed /
+              referenceCpuSpeed *
+              (arch == _Arch.x64
+                  ? (hasFastSimd ? 1.0 : _scalarScale)
+                  : (hasFastSimd ? 0.6 : 0.3))
         : switch (arch) {
-              _Arch.x64 => 1.0,
-              _Arch.arm64Mobile => 0.4,
-              _Arch.arm64Desktop => 0.8,
-              _ => 0.5,
-            } *
-            (hasFastSimd ? 1.0 : (arch == _Arch.x64 ? _scalarScale : 0.5));
+                _Arch.x64 => 1.0,
+                _Arch.arm64Mobile => 0.4,
+                _Arch.arm64Desktop => 0.8,
+                _ => 0.5,
+              } *
+              (hasFastSimd ? 1.0 : (arch == _Arch.x64 ? _scalarScale : 0.5));
 
     // 2. More threads help less and less: they share the memory bandwidth.
     final threadScale =
@@ -201,7 +205,8 @@ class DeviceProfile {
                     .round(),
           );
 
-    final est = _refTokensPerSecond *
+    final est =
+        _refTokensPerSecond *
         coreScale *
         threadScale *
         paramScale *
@@ -227,9 +232,9 @@ class DeviceProfile {
   @visibleForTesting
   static const double referenceCpuSpeed =
       bool.fromEnvironment('dart.vm.product') ||
-              bool.fromEnvironment('dart.vm.profile')
-          ? 1240
-          : 600;
+          bool.fromEnvironment('dart.vm.profile')
+      ? 1240
+      : 600;
 
   /// Fits the reference laptop: 10, 18, 19 and 18 tok/s with 1, 4, 6 and 8
   /// threads.
@@ -246,13 +251,18 @@ class DeviceProfile {
   }
 
   @override
-  String toString() => 'DeviceProfile($os/$abi, ${cpuCores}c, '
+  String toString() =>
+      'DeviceProfile($os/$abi, ${cpuCores}c, '
       '${(totalRamBytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB, $inferenceThreads threads)';
 }
 
 enum _Arch { x64, arm64Mobile, arm64Desktop, wasm, unknown }
 
-double _ramPressureScale(int total, {required int min, required int recommended}) {
+double _ramPressureScale(
+  int total, {
+  required int min,
+  required int recommended,
+}) {
   if (total >= recommended) return 1.0;
   if (total <= min) return 0.6;
   final t = (total - min) / (recommended - min);

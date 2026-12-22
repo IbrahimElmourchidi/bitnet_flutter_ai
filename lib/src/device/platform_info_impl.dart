@@ -27,7 +27,8 @@ PlatformInfo detectPlatformInfo() {
     threads: CpuTopology.inferenceThreads,
     // The x86-64 Android library is for emulators, and built without AVX2 so
     // that it runs on any computer.
-    fastSimd: CpuFeatures.armDotProduct &&
+    fastSimd:
+        CpuFeatures.armDotProduct &&
         CpuFeatures.avx2 &&
         !(Platform.isAndroid && abi.contains('x64')),
   );

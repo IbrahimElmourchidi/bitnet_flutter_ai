@@ -30,8 +30,14 @@ final class _CmdInit {
   /// Address of the shared int32 cancellation flag (see [NativeEngine]).
   final int abortFlagAddress;
   final SendPort replyPort;
-  _CmdInit(this.modelPath, this.nCtx, this.nThreads, this.backend,
-      this.abortFlagAddress, this.replyPort);
+  _CmdInit(
+    this.modelPath,
+    this.nCtx,
+    this.nThreads,
+    this.backend,
+    this.abortFlagAddress,
+    this.replyPort,
+  );
 }
 
 final class _CmdGenerate {
@@ -42,8 +48,13 @@ final class _CmdGenerate {
   /// End-of-turn markers of the model's chat template plus `options.stop`.
   final List<String> stopMarkers;
   final SendPort replyPort;
-  _CmdGenerate(this.requestId, this.prompt, this.options, this.stopMarkers,
-      this.replyPort);
+  _CmdGenerate(
+    this.requestId,
+    this.prompt,
+    this.options,
+    this.stopMarkers,
+    this.replyPort,
+  );
 }
 
 final class _CmdCount {
@@ -127,9 +138,8 @@ void _workerEntry((SendPort, InferenceBackendFactory) args) {
   _InferenceWorker(mainPort, factory);
 }
 
-BitNetException _asBitNet(Object e) => e is BitNetException
-    ? e
-    : BitNetInferenceException(message: e.toString());
+BitNetException _asBitNet(Object e) =>
+    e is BitNetException ? e : BitNetInferenceException(message: e.toString());
 
 class _InferenceWorker {
   final InferenceBackendFactory _factory;
@@ -188,9 +198,11 @@ class _InferenceWorker {
       _backend = backend;
       cmd.replyPort.send(const _MsgOk());
     } catch (e) {
-      cmd.replyPort.send(_MsgError(e is BitNetException
-          ? e
-          : BitNetInitException(message: e.toString())));
+      cmd.replyPort.send(
+        _MsgError(
+          e is BitNetException ? e : BitNetInitException(message: e.toString()),
+        ),
+      );
     }
   }
 
@@ -201,7 +213,9 @@ class _InferenceWorker {
       return;
     }
     try {
-      cmd.replyPort.send(_MsgCount(backend.tokenCount(cmd.text, addBos: cmd.addBos)));
+      cmd.replyPort.send(
+        _MsgCount(backend.tokenCount(cmd.text, addBos: cmd.addBos)),
+      );
     } catch (e) {
       cmd.replyPort.send(_MsgError(_asBitNet(e)));
     }
@@ -252,7 +266,9 @@ class _InferenceWorker {
         return;
       }
       final stats = PromptStats(
-          tokens: backend.lastPromptTokens, reused: backend.lastPromptReused);
+        tokens: backend.lastPromptTokens,
+        reused: backend.lastPromptReused,
+      );
       PromptStats? unsent = stats;
 
       // Reassembles UTF-8 characters split across token pieces, then strips
@@ -305,7 +321,9 @@ class _InferenceWorker {
 
 /// Resolves the on-disk model path, downloading it if needed.
 typedef ModelPathResolver = Future<String> Function(
-    BitNetModelInfo model, void Function(double progress) onProgress);
+  BitNetModelInfo model,
+  void Function(double progress) onProgress,
+);
 
 /// Checks that the device can run [model] before it is downloaded; throws
 /// (e.g. `BitNetUnsupportedDeviceException`) when it cannot.
@@ -362,22 +380,23 @@ class NativeEngine implements BitNetEngine {
     required ModelPathResolver resolveModelPath,
     DeviceCheck? checkDevice,
     int? threads,
-  })  : assert(threads == null || threads > 0),
-        threads = threads ?? CpuTopology.inferenceThreads,
-        _backendFactory = NativeLibrary.factory,
-        _checkLibrary = NativeLibrary.check,
-        _resolveModelPath = resolveModelPath, // ignore: prefer_initializing_formals
-        _checkDevice = checkDevice; // ignore: prefer_initializing_formals
+  }) : assert(threads == null || threads > 0),
+       threads = threads ?? CpuTopology.inferenceThreads,
+       _backendFactory = NativeLibrary.factory,
+       _checkLibrary = NativeLibrary.check,
+       // ignore: prefer_initializing_formals
+       _resolveModelPath = resolveModelPath,
+       _checkDevice = checkDevice; // ignore: prefer_initializing_formals
 
   /// Engine for a GGUF already on disk at [path] (no download, no device
   /// check). Used by command-line tools and host tests.
   NativeEngine.fromFile(this.model, String path, {int? threads})
-      : assert(threads == null || threads > 0),
-        threads = threads ?? CpuTopology.inferenceThreads,
-        _backendFactory = NativeLibrary.factory,
-        _checkLibrary = NativeLibrary.check,
-        _resolveModelPath = ((_, _) async => path),
-        _checkDevice = null;
+    : assert(threads == null || threads > 0),
+      threads = threads ?? CpuTopology.inferenceThreads,
+      _backendFactory = NativeLibrary.factory,
+      _checkLibrary = NativeLibrary.check,
+      _resolveModelPath = ((_, _) async => path),
+      _checkDevice = null;
 
   /// Engine over a custom [InferenceBackend] (for tests). [backendFactory]
   /// must be a top-level or static function (it is sent to the isolate).
@@ -388,11 +407,11 @@ class NativeEngine implements BitNetEngine {
     ModelPathResolver? resolveModelPath,
     void Function(EngineBackend backend)? checkLibrary,
     int? threads,
-  })  : threads = threads ?? CpuTopology.inferenceThreads,
-        _backendFactory = backendFactory, // ignore: prefer_initializing_formals
-        _checkLibrary = checkLibrary, // ignore: prefer_initializing_formals
-        _resolveModelPath = resolveModelPath ?? ((_, _) async => '/fake'),
-        _checkDevice = null;
+  }) : threads = threads ?? CpuTopology.inferenceThreads,
+       _backendFactory = backendFactory, // ignore: prefer_initializing_formals
+       _checkLibrary = checkLibrary, // ignore: prefer_initializing_formals
+       _resolveModelPath = resolveModelPath ?? ((_, _) async => '/fake'),
+       _checkDevice = null;
 
   Isolate? _isolate;
   SendPort? _workerPort;
@@ -482,8 +501,16 @@ class NativeEngine implements BitNetEngine {
       initReply.first.then((r) {
         if (!init.isCompleted) init.complete(r);
       }, onError: (Object _) {});
-      port.send(_CmdInit(path, model.contextLength, threads, model.engineBackend,
-          flag.address, initReply.sendPort));
+      port.send(
+        _CmdInit(
+          path,
+          model.contextLength,
+          threads,
+          model.engineBackend,
+          flag.address,
+          initReply.sendPort,
+        ),
+      );
     }, onError: (Object _) {});
 
     final Object? result;
@@ -542,7 +569,11 @@ class NativeEngine implements BitNetEngine {
   }) {
     if (!_loaded) throw const BitNetNotLoadedException();
     final req = _Request(
-        _nextRequestId++, prompt, options, StreamController<TokenEvent>());
+      _nextRequestId++,
+      prompt,
+      options,
+      StreamController<TokenEvent>(),
+    );
     // The consumer walking away (widget disposed, `await for` broken out of)
     // must stop the model — otherwise it decodes to maxNewTokens unobserved.
     req.controller.onCancel = () {
@@ -580,10 +611,11 @@ class NativeEngine implements BitNetEngine {
         case _MsgDone():
           final p = m.prompt;
           BitNetLog.log(
-              'engine',
-              'req=${req.id} done tokens=${m.tokens} '
-                  'slot=${req.options.cacheSlot} '
-                  'prompt=${p?.tokens ?? 0} reused=${p?.reused ?? 0}');
+            'engine',
+            'req=${req.id} done tokens=${m.tokens} '
+                'slot=${req.options.cacheSlot} '
+                'prompt=${p?.tokens ?? 0} reused=${p?.reused ?? 0}',
+          );
           req.finish();
         case _MsgError():
           req.finish(m.error);
@@ -594,8 +626,9 @@ class NativeEngine implements BitNetEngine {
       ...chatTemplateFor(model.chatTemplate).stopMarkers,
       ...req.options.stop,
     ];
-    port.send(_CmdGenerate(
-        req.id, req.prompt, req.options, stops, reply.sendPort));
+    port.send(
+      _CmdGenerate(req.id, req.prompt, req.options, stops, reply.sendPort),
+    );
     await req.running!.future;
     if (identical(_active, req)) _active = null;
   }
@@ -680,7 +713,8 @@ class NativeEngine implements BitNetEngine {
     // A load in flight is waiting on the worker's init reply; release it (it
     // then sees the epoch change and reports the dispose).
     _failPendingInit(
-        const BitNetIsolateException('Engine disposed while loading.'));
+      const BitNetIsolateException('Engine disposed while loading.'),
+    );
     final active = _active;
     if (active != null && !active.finished) _stop(active);
     for (final r in List.of(_waiting)) {
@@ -715,9 +749,15 @@ class NativeEngine implements BitNetEngine {
       // waiting, but let it finish, because killing it then would leak the
       // model's memory (over a gigabyte).
       final freed = ack.first.then((_) => release());
-      await freed.timeout(disposeWait, onTimeout: () {
-        BitNetLog.log('engine', 'still busy; the model is freed in the background');
-      });
+      await freed.timeout(
+        disposeWait,
+        onTimeout: () {
+          BitNetLog.log(
+            'engine',
+            'still busy; the model is freed in the background',
+          );
+        },
+      );
     }
     _active?.finish();
     _active = null;
@@ -727,4 +767,3 @@ class NativeEngine implements BitNetEngine {
   @visibleForTesting
   static Duration disposeWait = const Duration(seconds: 5);
 }
-

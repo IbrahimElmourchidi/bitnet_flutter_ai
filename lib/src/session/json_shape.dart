@@ -28,32 +28,32 @@ final class JsonField {
 
   /// Free text.
   const JsonField.string({this.description, this.nullable = false})
-      : _kind = _Kind.string,
-        values = const [];
+    : _kind = _Kind.string,
+      values = const [];
 
   /// A JSON number (integer or decimal).
   const JsonField.number({this.description, this.nullable = false})
-      : _kind = _Kind.number,
-        values = const [];
+    : _kind = _Kind.number,
+      values = const [];
 
   /// A JSON integer.
   const JsonField.integer({this.description, this.nullable = false})
-      : _kind = _Kind.integer,
-        values = const [];
+    : _kind = _Kind.integer,
+      values = const [];
 
   /// `true` / `false`.
   const JsonField.boolean({this.description, this.nullable = false})
-      : _kind = _Kind.boolean,
-        values = const [];
+    : _kind = _Kind.boolean,
+      values = const [];
 
   /// Exactly one of [values] (e.g. a category list).
   const JsonField.enumOf(this.values, {this.description, this.nullable = false})
-      : _kind = _Kind.enumeration;
+    : _kind = _Kind.enumeration;
 
   /// An ISO date string, `YYYY-MM-DD`.
   const JsonField.date({this.description, this.nullable = false})
-      : _kind = _Kind.date,
-        values = const [];
+    : _kind = _Kind.date,
+      values = const [];
 
   String get _typeLabel {
     final base = switch (_kind) {
@@ -93,7 +93,9 @@ final class JsonShape {
   /// GBNF grammar (root rule `root`) accepting exactly this object, compactly
   /// serialised with keys in declaration order.
   String toGbnf() {
-    if (fields.isEmpty) throw ArgumentError('JsonShape needs at least one field');
+    if (fields.isEmpty) {
+      throw ArgumentError('JsonShape needs at least one field');
+    }
     final rules = <String>[];
     final root = StringBuffer('root ::= "{"');
     var i = 0;
@@ -105,11 +107,14 @@ final class JsonShape {
         _Kind.number => 'num',
         _Kind.integer => 'int',
         _Kind.boolean => '("true" | "false")',
-        _Kind.enumeration => '(${f.values.map((v) => _lit(jsonEncode(v))).join(' | ')})',
+        _Kind.enumeration =>
+          '(${f.values.map((v) => _lit(jsonEncode(v))).join(' | ')})',
         _Kind.date => 'date',
       };
       if (f._kind == _Kind.enumeration && f.values.isEmpty) {
-        throw ArgumentError('JsonField.enumOf("$name") needs at least one value');
+        throw ArgumentError(
+          'JsonField.enumOf("$name") needs at least one value',
+        );
       }
       rules.add('f$i ::= ${f.nullable ? '$v | "null"' : v}');
       i++;
@@ -168,11 +173,16 @@ final class JsonShape {
     try {
       decoded = jsonDecode(raw);
     } on FormatException catch (e) {
-      throw BitNetExtractionException('Model output is not complete JSON: ${e.message}',
-          raw: raw);
+      throw BitNetExtractionException(
+        'Model output is not complete JSON: ${e.message}',
+        raw: raw,
+      );
     }
     if (decoded is! Map<String, Object?>) {
-      throw BitNetExtractionException('Model output is not a JSON object', raw: raw);
+      throw BitNetExtractionException(
+        'Model output is not a JSON object',
+        raw: raw,
+      );
     }
     final value = <String, Object?>{};
     for (final MapEntry(key: name, value: f) in fields.entries) {
@@ -270,9 +280,9 @@ final class ExtractResult {
   /// Fields whose confidence is below [threshold] — the ones to highlight
   /// for the user to check.
   List<String> uncertainFields([double threshold = 0.5]) => [
-        for (final MapEntry(:key, :value) in fieldConfidence.entries)
-          if (value < threshold) key,
-      ];
+    for (final MapEntry(:key, :value) in fieldConfidence.entries)
+      if (value < threshold) key,
+  ];
 
   @override
   String toString() =>

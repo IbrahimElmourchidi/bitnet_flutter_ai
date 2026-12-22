@@ -35,8 +35,10 @@ abstract final class CpuFeatures {
     try {
       // The kernel's answer: the features every core has.
       final getauxval = DynamicLibrary.process()
-          .lookupFunction<UnsignedLong Function(UnsignedLong), int Function(int)>(
-              'getauxval');
+          .lookupFunction<
+            UnsignedLong Function(UnsignedLong),
+            int Function(int)
+          >('getauxval');
       const atHwcap = 16;
       const hwcapAsimdDp = 1 << 20;
       return getauxval(atHwcap) & hwcapAsimdDp != 0;
@@ -48,16 +50,33 @@ abstract final class CpuFeatures {
   /// An integer from Apple's `sysctlbyname`, or `null` if it has no [name].
   static int? _sysctl(String name) {
     try {
-      final sysctlbyname = DynamicLibrary.process().lookupFunction<
-          Int Function(Pointer<Utf8>, Pointer<Int32>, Pointer<Size>,
-              Pointer<Void>, Size),
-          int Function(Pointer<Utf8>, Pointer<Int32>, Pointer<Size>,
-              Pointer<Void>, int)>('sysctlbyname');
+      final sysctlbyname = DynamicLibrary.process()
+          .lookupFunction<
+            Int Function(
+              Pointer<Utf8>,
+              Pointer<Int32>,
+              Pointer<Size>,
+              Pointer<Void>,
+              Size,
+            ),
+            int Function(
+              Pointer<Utf8>,
+              Pointer<Int32>,
+              Pointer<Size>,
+              Pointer<Void>,
+              int,
+            )
+          >('sysctlbyname');
       return using((arena) {
         final value = arena<Int32>();
         final size = arena<Size>()..value = sizeOf<Int32>();
         final rc = sysctlbyname(
-            name.toNativeUtf8(allocator: arena), value, size, nullptr, 0);
+          name.toNativeUtf8(allocator: arena),
+          value,
+          size,
+          nullptr,
+          0,
+        );
         return rc == 0 ? value.value : null;
       });
     } catch (_) {
@@ -93,8 +112,10 @@ abstract final class CpuFeatures {
   /// Feature names in the text of `/proc/cpuinfo` (`flags` on x86,
   /// `Features` on ARM), or `null` when it lists none.
   static Set<String>? parseCpuInfo(String text) {
-    final m = RegExp(r'^(?:flags|Features)\s*:\s*(.+)$', multiLine: true)
-        .firstMatch(text);
+    final m = RegExp(
+      r'^(?:flags|Features)\s*:\s*(.+)$',
+      multiLine: true,
+    ).firstMatch(text);
     return m?[1]!.trim().split(RegExp(r'\s+')).toSet();
   }
 }

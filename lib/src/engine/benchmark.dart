@@ -28,7 +28,8 @@ final class SpeedResult {
   });
 
   @override
-  String toString() => 'SpeedResult(${tokensPerSecond.toStringAsFixed(1)} tok/s'
+  String toString() =>
+      'SpeedResult(${tokensPerSecond.toStringAsFixed(1)} tok/s'
       '${promptTokensPerSecond == null ? '' : ', prompt ${promptTokensPerSecond!.toStringAsFixed(1)} tok/s'})';
 }
 
@@ -55,7 +56,10 @@ extension BitNetBenchmark on BitNetEngine {
     await for (final e in generateTokens(
       _prompt,
       options: GenerationOptions(
-          maxNewTokens: tokens, temperature: 0, cacheSlot: _slot),
+        maxNewTokens: tokens,
+        temperature: 0,
+        cacheSlot: _slot,
+      ),
     )) {
       prompt ??= e.prompt;
       count += e.logprobs.isEmpty ? 1 : e.logprobs.length;
@@ -68,13 +72,15 @@ extension BitNetBenchmark on BitNetEngine {
     await clearCache(_slot);
     if (firstAt == null || lastAt == null || count <= firstTokens) {
       throw const BitNetInferenceException(
-          message: 'The model stopped too early to measure its speed.');
+        message: 'The model stopped too early to measure its speed.',
+      );
     }
     return SpeedResult(
       modelId: model.id,
       tokensPerSecond: (count - firstTokens) * 1e6 / (lastAt - firstAt),
-      promptTokensPerSecond:
-          prompt == null ? null : prompt.prefilled * 1e6 / firstAt,
+      promptTokensPerSecond: prompt == null
+          ? null
+          : prompt.prefilled * 1e6 / firstAt,
       tokens: count,
     );
   }

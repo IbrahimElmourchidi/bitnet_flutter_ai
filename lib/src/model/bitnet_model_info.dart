@@ -159,15 +159,13 @@ final class BitNetModelInfo {
   /// The Ternary Bonsai models have ternary weights too ([isTernary]) but in
   /// PrismML's own format and engine, so they are not BitNet.
   bool get isBitNet => switch (quantization) {
-        BitNetQuantization.i2s ||
-        BitNetQuantization.tl1 ||
-        BitNetQuantization.tl2 =>
-          true,
-        BitNetQuantization.q4km ||
-        BitNetQuantization.q2_0 ||
-        BitNetQuantization.other =>
-          false,
-      };
+    BitNetQuantization.i2s ||
+    BitNetQuantization.tl1 ||
+    BitNetQuantization.tl2 => true,
+    BitNetQuantization.q4km ||
+    BitNetQuantization.q2_0 ||
+    BitNetQuantization.other => false,
+  };
 
   /// Whether every weight is one of -1, 0 or +1: all BitNet models, plus the
   /// Ternary Bonsai ones.
@@ -263,11 +261,11 @@ final class BitNetModelInfo {
     this.contextLength = 4096,
     this.chatTemplate = ChatTemplateFamily.bitnetLabeled,
     this.engineBackend = EngineBackend.bitnetCpp,
-  })  : minimumRamBytes =
-            minimumRamBytes ?? ggufSizeBytes + 1536 * 1024 * 1024,
-        recommendedRamBytes = recommendedRamBytes ??
-            (minimumRamBytes ?? ggufSizeBytes + 1536 * 1024 * 1024) +
-                1024 * 1024 * 1024;
+  }) : minimumRamBytes = minimumRamBytes ?? ggufSizeBytes + 1536 * 1024 * 1024,
+       recommendedRamBytes =
+           recommendedRamBytes ??
+           (minimumRamBytes ?? ggufSizeBytes + 1536 * 1024 * 1024) +
+               1024 * 1024 * 1024;
 
   /// Reads the map [toJson] writes. The keys [BitNetModelInfo.custom] has
   /// defaults for may be left out.
@@ -276,9 +274,11 @@ final class BitNetModelInfo {
   /// not one this package version knows.
   factory BitNetModelInfo.fromJson(Map<String, Object?> json) {
     T required<T>(String key) => switch (json[key]) {
-          final T v => v,
-          final v => throw FormatException('Model "$key" is missing or not a $T: $v'),
-        };
+      final T v => v,
+      final v => throw FormatException(
+        'Model "$key" is missing or not a $T: $v',
+      ),
+    };
     T? optional<T>(String key) => json[key] == null ? null : required<T>(key);
     T oneOf<T extends Enum>(List<T> values, String key, T fallback) {
       final name = optional<String>(key);
@@ -288,7 +288,10 @@ final class BitNetModelInfo {
     }
 
     final quantization = oneOf(
-        BitNetQuantization.values, 'quantization', BitNetQuantization.i2s);
+      BitNetQuantization.values,
+      'quantization',
+      BitNetQuantization.i2s,
+    );
     return BitNetModelInfo.custom(
       id: required('id'),
       displayName: required('displayName'),
@@ -301,44 +304,49 @@ final class BitNetModelInfo {
       quantization: quantization,
       license: optional('license') ?? 'unknown',
       capabilities: {
-        for (final c in optional<List<Object?>>('capabilities') ??
-            const ['chat', 'textGeneration'])
+        for (final c
+            in optional<List<Object?>>('capabilities') ??
+                const ['chat', 'textGeneration'])
           BitNetCapability.values.asNameMap()[c] ??
               (throw FormatException('Model has unknown capability "$c"')),
       },
       minimumRamBytes: optional('minimumRamBytes'),
       recommendedRamBytes: optional('recommendedRamBytes'),
       contextLength: optional('contextLength') ?? 4096,
-      chatTemplate: oneOf(ChatTemplateFamily.values, 'chatTemplate',
-          ChatTemplateFamily.bitnetLabeled),
+      chatTemplate: oneOf(
+        ChatTemplateFamily.values,
+        'chatTemplate',
+        ChatTemplateFamily.bitnetLabeled,
+      ),
       engineBackend: oneOf(
-          EngineBackend.values,
-          'engineBackend',
-          quantization == BitNetQuantization.q2_0
-              ? EngineBackend.prismQ2
-              : EngineBackend.bitnetCpp),
+        EngineBackend.values,
+        'engineBackend',
+        quantization == BitNetQuantization.q2_0
+            ? EngineBackend.prismQ2
+            : EngineBackend.bitnetCpp,
+      ),
     );
   }
 
   /// This model as JSON, for [BitNetModelInfo.fromJson].
   Map<String, Object?> toJson() => {
-        'id': id,
-        'displayName': displayName,
-        'family': family,
-        'paramsBillion': paramsBillion,
-        'quantization': quantization.name,
-        'license': license,
-        'capabilities': [for (final c in capabilities) c.name],
-        'ggufFileName': ggufFileName,
-        'ggufSizeBytes': ggufSizeBytes,
-        'ggufSha256': ggufSha256,
-        'ggufDownloadUrl': ggufDownloadUrl,
-        'minimumRamBytes': minimumRamBytes,
-        'recommendedRamBytes': recommendedRamBytes,
-        'contextLength': contextLength,
-        'chatTemplate': chatTemplate.name,
-        'engineBackend': engineBackend.name,
-      };
+    'id': id,
+    'displayName': displayName,
+    'family': family,
+    'paramsBillion': paramsBillion,
+    'quantization': quantization.name,
+    'license': license,
+    'capabilities': [for (final c in capabilities) c.name],
+    'ggufFileName': ggufFileName,
+    'ggufSizeBytes': ggufSizeBytes,
+    'ggufSha256': ggufSha256,
+    'ggufDownloadUrl': ggufDownloadUrl,
+    'minimumRamBytes': minimumRamBytes,
+    'recommendedRamBytes': recommendedRamBytes,
+    'contextLength': contextLength,
+    'chatTemplate': chatTemplate.name,
+    'engineBackend': engineBackend.name,
+  };
 
   /// Test-only constructor for building [BitNetModelInfo] instances with
   /// custom metadata in unit tests. Production code uses [BitNetCatalog] or
@@ -401,8 +409,7 @@ final class BitNetCatalog {
     // Pinned SHA-256 of the official upload (see CHANGELOG).
     ggufSha256:
         '4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162',
-    ggufDownloadUrl:
-        'https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf/resolve/a1f2f1c765812aa8af3f6eda4a313707064bba15/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf/resolve/a1f2f1c765812aa8af3f6eda4a313707064bba15/ggml-model-i2_s.gguf',
     minimumRamBytes: 3 * 1024 * 1024 * 1024, // 3 GB hard floor
     recommendedRamBytes: 4 * 1024 * 1024 * 1024, // 4 GB recommended
     contextLength: 4096,
@@ -433,8 +440,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 1361904672,
     ggufSha256:
         '0ecef8ad9bcb1b7d3b73bac7b0237daf2faa962b60cbbaf62c86ff51a39444b4',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon3-1B-Instruct-1.58bit-GGUF/resolve/4ec8c665046ee196caff04879d4a15c9c4f3c72f/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon3-1B-Instruct-1.58bit-GGUF/resolve/4ec8c665046ee196caff04879d4a15c9c4f3c72f/ggml-model-i2_s.gguf',
     minimumRamBytes: 3 * 1024 * 1024 * 1024,
     recommendedRamBytes: 4 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -458,8 +464,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 2221465632,
     ggufSha256:
         '2ee9723dc1abcc53f231ef1637bdd7c1ec1dbaf132c2c59873100cfb48b41455',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon3-3B-Instruct-1.58bit-GGUF/resolve/9a4963cd746cd659a1874a966844eee33a5cd15f/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon3-3B-Instruct-1.58bit-GGUF/resolve/9a4963cd746cd659a1874a966844eee33a5cd15f/ggml-model-i2_s.gguf',
     minimumRamBytes: 4 * 1024 * 1024 * 1024,
     recommendedRamBytes: 5 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -484,8 +489,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 3278680768,
     ggufSha256:
         '612ab67d4c5fb77d9f810eb521eb4a477dae46df1a85ca501018490e2dac35c6',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon3-7B-Instruct-1.58bit-GGUF/resolve/e477bf04a5c42934a42096cde56a7dd62d2f9ac4/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon3-7B-Instruct-1.58bit-GGUF/resolve/e477bf04a5c42934a42096cde56a7dd62d2f9ac4/ggml-model-i2_s.gguf',
     minimumRamBytes: 5 * 1024 * 1024 * 1024,
     recommendedRamBytes: 6 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -510,8 +514,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 3991393696,
     ggufSha256:
         'e37945ee82693a6541b5fa5484f0e24787c04a9ce95e6e377f68a6b15f139c1f',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon3-10B-Instruct-1.58bit-GGUF/resolve/737ed9a1bde20a3a352481ebb94ac4e23172b225/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon3-10B-Instruct-1.58bit-GGUF/resolve/737ed9a1bde20a3a352481ebb94ac4e23172b225/ggml-model-i2_s.gguf',
     minimumRamBytes: 6 * 1024 * 1024 * 1024,
     recommendedRamBytes: 7 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -542,8 +545,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 666324256,
     ggufSha256:
         'feb7478007e916d26bb807cb1a01cc45ac16f197e355d8c30aed25e550ecd73b',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon-E-1B-Instruct-GGUF/resolve/f82aa38e19659d1eb397cc31ed92ff29994f2a30/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon-E-1B-Instruct-GGUF/resolve/f82aa38e19659d1eb397cc31ed92ff29994f2a30/ggml-model-i2_s.gguf',
     minimumRamBytes: 2 * 1024 * 1024 * 1024,
     recommendedRamBytes: 3 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -567,8 +569,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 999908608,
     ggufSha256:
         'acef6896311c5d0713d80e4c7f7bc2ffa1fa183d905e2ca9236545372f434255',
-    ggufDownloadUrl:
-        'https://huggingface.co/tiiuae/Falcon-E-3B-Instruct-GGUF/resolve/471ffd5912c4f752ed153eede5ad83100f627c88/ggml-model-i2_s.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/tiiuae/Falcon-E-3B-Instruct-GGUF/resolve/471ffd5912c4f752ed153eede5ad83100f627c88/ggml-model-i2_s.gguf',
     minimumRamBytes: 3 * 1024 * 1024 * 1024,
     recommendedRamBytes: 4 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -602,8 +603,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 463290464,
     ggufSha256:
         'de68ba48a8dacb21979915991e7741b917869d71410a370df951c0c3a237ae50',
-    ggufDownloadUrl:
-        'https://huggingface.co/prism-ml/Ternary-Bonsai-1.7B-gguf/resolve/40e40ecfe50bdfab51628042b1f8f4e97f08acd0/Ternary-Bonsai-1.7B-PQ2_0.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/prism-ml/Ternary-Bonsai-1.7B-gguf/resolve/40e40ecfe50bdfab51628042b1f8f4e97f08acd0/Ternary-Bonsai-1.7B-PQ2_0.gguf',
     minimumRamBytes: 2 * 1024 * 1024 * 1024,
     recommendedRamBytes: 3 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -629,8 +629,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 1074969344,
     ggufSha256:
         '829abec7eb92f5bf464762be7c9e8a45d777c714543a1474fc90cee20e698beb',
-    ggufDownloadUrl:
-        'https://huggingface.co/prism-ml/Ternary-Bonsai-4B-gguf/resolve/a3eb42bafe873f9686bc97486c43b72ef7d75ec8/Ternary-Bonsai-4B-PQ2_0.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/prism-ml/Ternary-Bonsai-4B-gguf/resolve/a3eb42bafe873f9686bc97486c43b72ef7d75ec8/Ternary-Bonsai-4B-PQ2_0.gguf',
     minimumRamBytes: 3 * 1024 * 1024 * 1024,
     recommendedRamBytes: 4 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -656,8 +655,7 @@ final class BitNetCatalog {
     ggufSizeBytes: 2182184672,
     ggufSha256:
         '1376f942aa90e60f7b570c1d81b3916fea1315ff85aa1c4d19006af68fb4b922',
-    ggufDownloadUrl:
-        'https://huggingface.co/prism-ml/Ternary-Bonsai-8B-gguf/resolve/c2aefbeb4b24469cd11579c3384b990404c17a30/Ternary-Bonsai-8B-PQ2_0.gguf',
+    ggufDownloadUrl: 'https://huggingface.co/prism-ml/Ternary-Bonsai-8B-gguf/resolve/c2aefbeb4b24469cd11579c3384b990404c17a30/Ternary-Bonsai-8B-PQ2_0.gguf',
     minimumRamBytes: 5 * 1024 * 1024 * 1024,
     recommendedRamBytes: 6 * 1024 * 1024 * 1024,
     contextLength: 4096,
@@ -692,8 +690,9 @@ final class BitNetCatalog {
   }
 
   /// The BitNet models ([BitNetModelInfo.isBitNet]), in catalog order.
-  static final List<BitNetModelInfo> bitNetModels =
-      List.unmodifiable(all.where((m) => m.isBitNet));
+  static final List<BitNetModelInfo> bitNetModels = List.unmodifiable(
+    all.where((m) => m.isBitNet),
+  );
 
   /// Returns every catalog entry that advertises [capability].
   static List<BitNetModelInfo> withCapability(BitNetCapability capability) =>

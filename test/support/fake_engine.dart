@@ -41,8 +41,8 @@ class FakeEngine implements BitNetEngine {
     this.failAfter,
     int Function(String)? tokenCounter,
     this.model = BitNetCatalog.defaultModel,
-  })  : tokens = tokens ?? reply.split(''),
-        tokenCounter = tokenCounter ?? ((t) => (t.length + 3) ~/ 4);
+  }) : tokens = tokens ?? reply.split(''),
+       tokenCounter = tokenCounter ?? ((t) => (t.length + 3) ~/ 4);
 
   set reply(String r) => tokens = r.split('');
 

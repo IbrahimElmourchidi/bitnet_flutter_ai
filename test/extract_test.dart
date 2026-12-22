@@ -20,9 +20,13 @@ void main() {
     test('root lists every key in order, compact', () {
       final root = g.split('\n').first;
       expect(root, startsWith('root ::= "{"'));
-      final order = ['amount', 'currency', 'vendor', 'category', 'date']
-          .map((k) => root.indexOf('"\\"$k\\""'))
-          .toList();
+      final order = [
+        'amount',
+        'currency',
+        'vendor',
+        'category',
+        'date',
+      ].map((k) => root.indexOf('"\\"$k\\""')).toList();
       expect(order, everyElement(greaterThan(0)));
       expect(order, orderedEquals([...order]..sort()));
       expect(root, endsWith('"}"'));
@@ -44,7 +48,9 @@ void main() {
     });
 
     test('literals escape quotes, backslashes and control characters', () {
-      const s = JsonShape({'a"b\\c': JsonField.enumOf(['x\ny'])});
+      const s = JsonShape({
+        'a"b\\c': JsonField.enumOf(['x\ny']),
+      });
       final gg = s.toGbnf();
       expect(gg, contains(r'"\"a\\\"b\\\\c\""'));
       expect(gg, contains(r'"\"x\\ny\""'));
@@ -52,8 +58,10 @@ void main() {
 
     test('empty shapes and enums are rejected', () {
       expect(() => const JsonShape({}).toGbnf(), throwsArgumentError);
-      expect(() => const JsonShape({'e': JsonField.enumOf([])}).toGbnf(),
-          throwsArgumentError);
+      expect(
+        () => const JsonShape({'e': JsonField.enumOf([])}).toGbnf(),
+        throwsArgumentError,
+      );
     });
   });
 
@@ -91,14 +99,21 @@ void main() {
       expect(r.isConfident(0.1), isTrue);
     });
 
-    test('truncated output is a BitNetExtractionException with the raw text',
-        () {
-      expect(
-        () => _tx.parse('{"amount":25', const []),
-        throwsA(isA<BitNetExtractionException>()
-            .having((e) => e.raw, 'raw', '{"amount":25')),
-      );
-    });
+    test(
+      'truncated output is a BitNetExtractionException with the raw text',
+      () {
+        expect(
+          () => _tx.parse('{"amount":25', const []),
+          throwsA(
+            isA<BitNetExtractionException>().having(
+              (e) => e.raw,
+              'raw',
+              '{"amount":25',
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('BitNetSession.extract', () {
@@ -141,7 +156,10 @@ void main() {
 
       final p = engine.lastPrompt!;
       expect(p, contains("Extract the expense from the user's sentence."));
-      expect(p, contains('- category: one of "groceries", "transport", "other"'));
+      expect(
+        p,
+        contains('- category: one of "groceries", "transport", "other"'),
+      );
       expect(p, contains('Text: electricity bill 150'));
       expect(p, contains('JSON: {"amount":150,"currency":"EGP"'));
       expect(p, contains("Today's date: 2026-11-13."));
@@ -153,7 +171,10 @@ void main() {
 
     test('does not touch chat history', () async {
       final engine = FakeEngine(
-          tokens: ['{"amount":1,"currency":"EGP","vendor":null,"category":"other","date":null}']);
+        tokens: [
+          '{"amount":1,"currency":"EGP","vendor":null,"category":"other","date":null}',
+        ],
+      );
       final session = BitNetSession(engine: engine);
       await session.extract('x', shape: _tx);
       expect(session.history, isEmpty);
@@ -174,8 +195,10 @@ void main() {
       // the budget (compactToFraction), so only the new message is left.
       await session.chat('$big 3').toList();
       expect(engine.lastPrompt!.length, lessThanOrEqualTo(3584));
-      expect(session.history.map((t) => t.role),
-          [ChatRole.user, ChatRole.assistant]);
+      expect(session.history.map((t) => t.role), [
+        ChatRole.user,
+        ChatRole.assistant,
+      ]);
       expect(session.history.first.content, endsWith(' 3'));
       // The transcript keeps everything.
       expect(session.transcript, hasLength(6));
@@ -194,18 +217,21 @@ void main() {
       expect(session.contextUsage!.promptTokens, lessThanOrEqualTo(3584));
     });
 
-    test('a single message larger than the context is a typed error',
-        () async {
+    test('a single message larger than the context is a typed error', () async {
       final engine = FakeEngine(reply: 'ok', tokenCounter: (t) => t.length);
       final session = BitNetSession(engine: engine);
-      await expectLater(session.chat('y' * 5000).toList(),
-          throwsA(isA<BitNetPromptTooLongException>()));
+      await expectLater(
+        session.chat('y' * 5000).toList(),
+        throwsA(isA<BitNetPromptTooLongException>()),
+      );
       expect(session.history, isEmpty);
     });
 
     test('concurrent chat calls run in order with complete history', () async {
-      final engine =
-          FakeEngine(reply: 'r', perToken: const Duration(milliseconds: 2));
+      final engine = FakeEngine(
+        reply: 'r',
+        perToken: const Duration(milliseconds: 2),
+      );
       final session = BitNetSession(engine: engine);
       await Future.wait([
         session.chat('one').toList(),

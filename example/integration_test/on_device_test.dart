@@ -34,7 +34,8 @@ void main() {
   testWidgets('device queries work from a background isolate', (_) async {
     // Impossible with the old MethodChannel; fine with direct interop.
     final total = await Isolate.run(
-        () => DeviceInspector.instance.totalPhysicalRamBytes());
+      () => DeviceInspector.instance.totalPhysicalRamBytes(),
+    );
     expect(total, greaterThan(512 << 20));
   });
 
@@ -62,8 +63,11 @@ void main() {
         'category': JsonField.enumOf(['groceries', 'transport', 'other']),
       }),
       examples: const [
-        ExtractExample('paid 40 dollars for an uber',
-            {'amount': 40, 'currency': 'USD', 'category': 'transport'}),
+        ExtractExample('paid 40 dollars for an uber', {
+          'amount': 40,
+          'currency': 'USD',
+          'category': 'transport',
+        }),
       ],
     );
     // ignore: avoid_print

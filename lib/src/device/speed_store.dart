@@ -3,7 +3,8 @@ import 'dart:convert';
 import '../diagnostics/bitnet_log.dart';
 import '../engine/benchmark.dart';
 import 'speed_store_io.dart'
-    if (dart.library.js_interop) 'speed_store_web.dart' as platform;
+    if (dart.library.js_interop) 'speed_store_web.dart'
+    as platform;
 
 /// Remembers the measured speed of each model on this device, so an app can
 /// show the real figure instead of an estimate on later launches.
@@ -30,10 +31,9 @@ abstract final class SpeedStore {
   /// Saves [result], replacing an earlier one for the same model.
   static Future<void> save(SpeedResult result) async {
     try {
-      await platform.writeSpeeds(jsonEncode({
-        ...await all(),
-        result.modelId: result.tokensPerSecond,
-      }));
+      await platform.writeSpeeds(
+        jsonEncode({...await all(), result.modelId: result.tokensPerSecond}),
+      );
     } catch (e) {
       BitNetLog.log('device', 'could not save the measured speed: $e');
     }

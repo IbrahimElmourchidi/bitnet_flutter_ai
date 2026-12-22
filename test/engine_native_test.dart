@@ -82,7 +82,10 @@ class _ScriptedBackend implements InferenceBackend {
     sleep(const Duration(milliseconds: 5));
     // Each token names the prompt it belongs to: a generation that consumed
     // another prompt's tokens shows up as a gap / foreign label.
-    return NextToken(Uint8List.fromList(utf8.encode('$_label:${_i++}|')), -0.25);
+    return NextToken(
+      Uint8List.fromList(utf8.encode('$_label:${_i++}|')),
+      -0.25,
+    );
   }
 
   @override
@@ -149,22 +152,24 @@ void main() {
       await e.dispose();
     });
 
-    test('cancel-then-immediately-generate never interleaves on the context',
-        () async {
-      // Regression: the worker used to start the second decode loop while the
-      // first was parked mid-generation, so both pulled tokens from one
-      // context and the second reply lost tokens to the first.
-      final e = _engine('/ok');
-      await e.load();
-      for (var round = 0; round < 5; round++) {
-        final first = e.generate('a$round').listen((_) {});
-        await Future<void>.delayed(const Duration(milliseconds: 12));
-        await first.cancel();
-        final second = await e.generate('b$round').join();
-        expect(second, _expected('b$round'), reason: 'round $round');
-      }
-      await e.dispose();
-    });
+    test(
+      'cancel-then-immediately-generate never interleaves on the context',
+      () async {
+        // Regression: the worker used to start the second decode loop while the
+        // first was parked mid-generation, so both pulled tokens from one
+        // context and the second reply lost tokens to the first.
+        final e = _engine('/ok');
+        await e.load();
+        for (var round = 0; round < 5; round++) {
+          final first = e.generate('a$round').listen((_) {});
+          await Future<void>.delayed(const Duration(milliseconds: 12));
+          await first.cancel();
+          final second = await e.generate('b$round').join();
+          expect(second, _expected('b$round'), reason: 'round $round');
+        }
+        await e.dispose();
+      },
+    );
 
     test('concurrent generations are queued in call order', () async {
       final e = _engine('/ok');
@@ -178,21 +183,23 @@ void main() {
       await e.dispose();
     });
 
-    test('cancelGeneration interrupts a long prefill via the shared flag',
-        () async {
-      final e = _engine('/slowfill');
-      await e.load();
-      final sw = Stopwatch()..start();
-      final done = e.generate('long').join();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await e.cancelGeneration();
-      expect(await done, isEmpty);
-      // The prefill alone would take ~2 s; the abort flag stops it at once.
-      expect(sw.elapsedMilliseconds, lessThan(800));
-      // The flag is reset for the next generation: it runs to completion.
-      expect(await e.generate('q').join(), _expected('q'));
-      await e.dispose();
-    });
+    test(
+      'cancelGeneration interrupts a long prefill via the shared flag',
+      () async {
+        final e = _engine('/slowfill');
+        await e.load();
+        final sw = Stopwatch()..start();
+        final done = e.generate('long').join();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await e.cancelGeneration();
+        expect(await done, isEmpty);
+        // The prefill alone would take ~2 s; the abort flag stops it at once.
+        expect(sw.elapsedMilliseconds, lessThan(800));
+        // The flag is reset for the next generation: it runs to completion.
+        expect(await e.generate('q').join(), _expected('q'));
+        await e.dispose();
+      },
+    );
 
     test('UTF-8 split across tokens is reassembled', () async {
       final e = _engine('/utf8');
@@ -218,7 +225,9 @@ void main() {
       final e = _engine('/ok');
       await e.load();
       await expectLater(
-        e.generate('g', options: const GenerationOptions(grammar: 'invalid')).join(),
+        e
+            .generate('g', options: const GenerationOptions(grammar: 'invalid'))
+            .join(),
         throwsA(isA<BitNetInferenceException>()),
       );
       // ...and the next generation is unaffected.
@@ -226,26 +235,32 @@ void main() {
       await e.dispose();
     });
 
-    test('cache files wait for the running generation and report errors',
-        () async {
-      final e = _engine('/ok');
-      await e.load();
-      expect(e.supportsCacheFiles, isTrue);
-      final gen = e.generate('p').join();
-      // Asked while 'p' is generating: runs only after its 8 tokens.
-      expect(await e.saveCache(1, '/kv'), 8);
-      expect(await gen, _expected('p'));
-      expect(await e.loadCache(2, '/kv'), 203);
-      await e.clearCache(1);
-      expect(await e.saveCache(1, '/kv'), 0);
-      await expectLater(
-          e.saveCache(1, '/bad'), throwsA(isA<BitNetInferenceException>()));
-      // The queue keeps working after a failed cache operation.
-      expect(await e.generate('q').join(), _expected('q'));
-      await e.dispose();
-      await expectLater(
-          e.saveCache(1, '/kv'), throwsA(isA<BitNetNotLoadedException>()));
-    });
+    test(
+      'cache files wait for the running generation and report errors',
+      () async {
+        final e = _engine('/ok');
+        await e.load();
+        expect(e.supportsCacheFiles, isTrue);
+        final gen = e.generate('p').join();
+        // Asked while 'p' is generating: runs only after its 8 tokens.
+        expect(await e.saveCache(1, '/kv'), 8);
+        expect(await gen, _expected('p'));
+        expect(await e.loadCache(2, '/kv'), 203);
+        await e.clearCache(1);
+        expect(await e.saveCache(1, '/kv'), 0);
+        await expectLater(
+          e.saveCache(1, '/bad'),
+          throwsA(isA<BitNetInferenceException>()),
+        );
+        // The queue keeps working after a failed cache operation.
+        expect(await e.generate('q').join(), _expected('q'));
+        await e.dispose();
+        await expectLater(
+          e.saveCache(1, '/kv'),
+          throwsA(isA<BitNetNotLoadedException>()),
+        );
+      },
+    );
 
     test('concurrent load() calls share one load', () async {
       var resolves = 0;
@@ -258,8 +273,10 @@ void main() {
 
     test('dispose() during load() aborts the load cleanly', () async {
       final e = _engine('/ok');
-      final loading =
-          expectLater(e.load(), throwsA(isA<BitNetIsolateException>()));
+      final loading = expectLater(
+        e.load(),
+        throwsA(isA<BitNetIsolateException>()),
+      );
       await e.dispose();
       await loading;
       expect(e.isLoaded, isFalse);
@@ -279,8 +296,10 @@ void main() {
       });
 
       final e = _engine('/slowinit:${freed.path}');
-      final loading =
-          expectLater(e.load(), throwsA(isA<BitNetIsolateException>()));
+      final loading = expectLater(
+        e.load(),
+        throwsA(isA<BitNetIsolateException>()),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 300));
       final sw = Stopwatch()..start();
       await e.dispose();
@@ -296,7 +315,8 @@ void main() {
       final e = NativeEngine.withBackend(
         _model,
         backendFactory: _scripted,
-        checkLibrary: (backend) => throw const BitNetLibraryLoadException('old'),
+        checkLibrary: (backend) =>
+            throw const BitNetLibraryLoadException('old'),
         resolveModelPath: (_, _) async {
           downloaded = true;
           return '/ok';
@@ -340,7 +360,9 @@ void main() {
       await e.load();
       final a = e.generate('a').join();
       final b = expectLater(
-          e.generate('b').join(), throwsA(isA<BitNetNotLoadedException>()));
+        e.generate('b').join(),
+        throwsA(isA<BitNetNotLoadedException>()),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 8));
       await e.dispose();
       await a; // cut short, completes normally

@@ -70,4 +70,5 @@ final class NextToken {
 /// Creates the backend inside the inference isolate. Must be a top-level or
 /// static function so it can be sent to `Isolate.spawn`.
 typedef InferenceBackendFactory = InferenceBackend Function(
-    EngineBackend backend);
+  EngineBackend backend,
+);

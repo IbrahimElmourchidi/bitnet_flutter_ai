@@ -55,9 +55,8 @@ class TurnStopDetector {
   bool stopped = false;
 
   TurnStopDetector([List<String> markers = kBitNetTurnStopMarkers])
-      : _markers = markers,
-        _maxMarkerLen =
-            markers.fold(0, (m, s) => s.length > m ? s.length : m);
+    : _markers = markers,
+      _maxMarkerLen = markers.fold(0, (m, s) => s.length > m ? s.length : m);
 
   /// Feeds one token [piece] and returns the text that is now safe to emit.
   String feed(String piece) {
@@ -106,8 +105,7 @@ class TurnStopDetector {
   /// of some marker — i.e. the tail that must be withheld until more text
   /// arrives. Bounded by the longest marker length.
   int _pendingSuffixLen() {
-    final maxLook =
-        _buf.length < _maxMarkerLen ? _buf.length : _maxMarkerLen;
+    final maxLook = _buf.length < _maxMarkerLen ? _buf.length : _maxMarkerLen;
     for (var len = maxLook; len > 0; len--) {
       final suffix = _buf.substring(_buf.length - len);
       for (final m in _markers) {
@@ -149,8 +147,8 @@ class Utf8StreamDecoder {
     final buf = _pending.isEmpty
         ? bytes
         : (Uint8List(_pending.length + bytes.length)
-          ..setAll(0, _pending)
-          ..setAll(_pending.length, bytes));
+            ..setAll(0, _pending)
+            ..setAll(_pending.length, bytes));
     _pending.clear();
 
     // Walk back from the end over at most 3 bytes to find where the last
@@ -235,8 +233,7 @@ abstract interface class BitNetEngine {
   factory BitNetEngine({
     BitNetModelInfo model = BitNetCatalog.defaultModel,
     int? threads,
-  }) =>
-      createEngine(model: model, threads: threads);
+  }) => createEngine(model: model, threads: threads);
 
   /// The model this engine runs. Sessions read their chat template from it.
   BitNetModelInfo get model;
@@ -309,6 +306,5 @@ extension BitNetEngineText on BitNetEngine {
   Stream<String> generate(
     String prompt, {
     GenerationOptions options = const GenerationOptions(),
-  }) =>
-      generateTokens(prompt, options: options).map((e) => e.text);
+  }) => generateTokens(prompt, options: options).map((e) => e.text);
 }

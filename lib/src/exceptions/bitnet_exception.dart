@@ -19,10 +19,10 @@ final class BitNetUnsupportedDeviceException extends BitNetException {
     this.requiredRamBytes = 0,
     String? modelName,
   }) : super(
-          'Device RAM (${availableRamBytes ~/ (1024 * 1024)} MB) is below the '
-          '${requiredRamBytes ~/ (1024 * 1024)} MB minimum required'
-          '${modelName != null ? ' by $modelName' : ''}.',
-        );
+         'Device RAM (${availableRamBytes ~/ (1024 * 1024)} MB) is below the '
+         '${requiredRamBytes ~/ (1024 * 1024)} MB minimum required'
+         '${modelName != null ? ' by $modelName' : ''}.',
+       );
 }
 
 /// The model or the engine is not available on the current platform (e.g. a
@@ -44,7 +44,7 @@ final class BitNetInitException extends BitNetException {
   final String? nativeError;
 
   const BitNetInitException({required String message, this.nativeError})
-      : super(message);
+    : super(message);
 
   @override
   String toString() =>
@@ -59,7 +59,7 @@ final class BitNetInferenceException extends BitNetException {
   final String? nativeError;
 
   const BitNetInferenceException({required String message, this.nativeError})
-      : super(message);
+    : super(message);
 
   @override
   String toString() =>
@@ -74,11 +74,11 @@ final class BitNetHashMismatchException extends BitNetException {
   final String actualHash;
 
   BitNetHashMismatchException(this.expectedHash, this.actualHash)
-      : super(
-          'Model file SHA-256 mismatch. '
-          'Expected: $expectedHash. Got: $actualHash. '
-          'The file has been deleted and will be re-downloaded on the next call.',
-        );
+    : super(
+        'Model file SHA-256 mismatch. '
+        'Expected: $expectedHash. Got: $actualHash. '
+        'The file has been deleted and will be re-downloaded on the next call.',
+      );
 }
 
 /// A network error occurred during model download.
@@ -97,7 +97,7 @@ final class BitNetDownloadException extends BitNetException {
 /// `dispose()`).
 final class BitNetNotLoadedException extends BitNetException {
   const BitNetNotLoadedException()
-      : super('BitNetEngine.load() must complete before generating.');
+    : super('BitNetEngine.load() must complete before generating.');
 }
 
 /// The inference isolate exited unexpectedly (e.g. a native crash surfaced as

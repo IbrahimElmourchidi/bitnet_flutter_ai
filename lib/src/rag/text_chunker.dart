@@ -14,8 +14,8 @@ class TextChunker {
   final int overlapChars;
 
   const TextChunker({this.maxChars = 800, this.overlapChars = 100})
-      : assert(maxChars > 0),
-        assert(overlapChars >= 0 && overlapChars < maxChars);
+    : assert(maxChars > 0),
+      assert(overlapChars >= 0 && overlapChars < maxChars);
 
   /// Splits [text] into [KnowledgeChunk]s tagged with [source].
   List<KnowledgeChunk> chunk(String text, {required String source}) {
@@ -27,12 +27,14 @@ class TextChunker {
     void flush() {
       final body = buf.toString().trim();
       if (body.isEmpty) return;
-      chunks.add(KnowledgeChunk(
-        id: '$source#$idx',
-        text: body,
-        source: source,
-        chunkIndex: idx,
-      ));
+      chunks.add(
+        KnowledgeChunk(
+          id: '$source#$idx',
+          text: body,
+          source: source,
+          chunkIndex: idx,
+        ),
+      );
       idx++;
       // Carry overlap forward so the next chunk has context.
       final tail = body.length > overlapChars
@@ -60,8 +62,11 @@ class TextChunker {
     return chunks;
   }
 
-  static List<String> _splitParagraphs(String text) =>
-      text.split(RegExp(r'\n\s*\n')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+  static List<String> _splitParagraphs(String text) => text
+      .split(RegExp(r'\n\s*\n'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
 
   static List<String> _splitSentences(String text, int maxChars) {
     final sentences = text.split(RegExp(r'(?<=[.!?])\s+'));

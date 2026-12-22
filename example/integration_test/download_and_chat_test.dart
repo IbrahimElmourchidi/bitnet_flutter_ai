@@ -24,8 +24,10 @@ void main() {
       final estimate = ai.device.estimateTokensPerSecond(model);
       final speed = await ai.measureSpeed();
       // ignore: avoid_print
-      print('${ai.device}\n${model.id}: "$reply"\n'
-          'measured $speed, estimated ${estimate.toStringAsFixed(1)} tok/s');
+      print(
+        '${ai.device}\n${model.id}: "$reply"\n'
+        'measured $speed, estimated ${estimate.toStringAsFixed(1)} tok/s',
+      );
       await ai.dispose();
       expect(reply, contains('Cairo'));
     }, timeout: const Timeout(Duration(minutes: 15)));

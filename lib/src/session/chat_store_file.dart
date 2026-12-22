@@ -23,7 +23,7 @@ class FileChatStore implements ChatStore {
   final Directory snapshotDirectory;
 
   FileChatStore(this.directory, {Directory? snapshotDirectory})
-      : snapshotDirectory = snapshotDirectory ?? directory;
+    : snapshotDirectory = snapshotDirectory ?? directory;
 
   File get _chat => File('${directory.path}/chat.json');
   File get _snapshot => File('${snapshotDirectory.path}/chat.kv');

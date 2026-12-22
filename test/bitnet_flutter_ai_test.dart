@@ -47,10 +47,7 @@ void main() {
 
     test('compatibleWith respects minimum and recommended RAM', () {
       // 1 GB → below every model's floor → no fit.
-      expect(
-        BitNetCatalog.compatibleWith(1 * 1024 * 1024 * 1024),
-        isEmpty,
-      );
+      expect(BitNetCatalog.compatibleWith(1 * 1024 * 1024 * 1024), isEmpty);
       // 2 GB → the 2 GB-floor models fit (Falcon-E-1B, Bonsai 1.7B); nothing
       // with a higher floor does.
       final at2gb = BitNetCatalog.compatibleWith(2 * 1024 * 1024 * 1024);
@@ -61,8 +58,9 @@ void main() {
 
     test('compatibleWith prefers the largest model that fits', () {
       // 3.5 GB → meets 2B-4T's minimum.
-      final low =
-          BitNetCatalog.compatibleWith(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024);
+      final low = BitNetCatalog.compatibleWith(
+        3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024,
+      );
       expect(low, contains(BitNetCatalog.bitnet2B4T));
       // 8 GB → every model's recommended RAM met → largest (10B) preferred.
       final high = BitNetCatalog.compatibleWith(8 * 1024 * 1024 * 1024);
@@ -80,10 +78,16 @@ void main() {
       for (final m in BitNetCatalog.all) {
         expect(m.hasPinnedHash, isTrue, reason: '${m.id} hash not pinned');
         expect(m.ggufSha256.length, 64, reason: '${m.id} bad hash length');
-        expect(m.ggufDownloadUrl, contains('huggingface.co'),
-            reason: '${m.id} bad URL');
-        expect(m.minimumRamBytes, lessThanOrEqualTo(m.recommendedRamBytes),
-            reason: '${m.id} min > recommended');
+        expect(
+          m.ggufDownloadUrl,
+          contains('huggingface.co'),
+          reason: '${m.id} bad URL',
+        );
+        expect(
+          m.minimumRamBytes,
+          lessThanOrEqualTo(m.recommendedRamBytes),
+          reason: '${m.id} min > recommended',
+        );
       }
     });
   });

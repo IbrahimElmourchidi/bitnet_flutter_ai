@@ -44,46 +44,51 @@ void main() {
 
   tearDown(() => root.delete(recursive: true));
 
-  test('start, chat, measure, restart', () async {
-    // An estimate before anything was measured.
-    final before = await BitNet.expectedSpeed(BitNetCatalog.defaultModel);
-    expect(before.measured, isFalse);
+  test(
+    'start, chat, measure, restart',
+    () async {
+      // An estimate before anything was measured.
+      final before = await BitNet.expectedSpeed(BitNetCatalog.defaultModel);
+      expect(before.measured, isFalse);
 
-    final clock = Stopwatch()..start();
-    var ai = await BitNet.start(
-      options: const GenerationOptions(maxNewTokens: 40, temperature: 0),
-    );
-    addTearDown(() => ai.dispose());
-    expect(ai.model, BitNetCatalog.defaultModel);
-    expect(ai.model.isBitNet, isTrue);
-    // ignore: avoid_print
-    print('${ai.device}; started in ${clock.elapsedMilliseconds} ms');
+      final clock = Stopwatch()..start();
+      var ai = await BitNet.start(
+        options: const GenerationOptions(maxNewTokens: 40, temperature: 0),
+      );
+      addTearDown(() => ai.dispose());
+      expect(ai.model, BitNetCatalog.defaultModel);
+      expect(ai.model.isBitNet, isTrue);
+      // ignore: avoid_print
+      print('${ai.device}; started in ${clock.elapsedMilliseconds} ms');
 
-    final reply = await ai.chat('My name is Sam. What is 2 + 2?').join();
-    // ignore: avoid_print
-    print('reply: $reply');
-    expect(reply, contains('4'));
+      final reply = await ai.chat('My name is Sam. What is 2 + 2?').join();
+      // ignore: avoid_print
+      print('reply: $reply');
+      expect(reply, contains('4'));
 
-    final speed = await ai.measureSpeed();
-    // ignore: avoid_print
-    print('estimated ${before.tokensPerSecond.toStringAsFixed(1)} tok/s, '
-        'measured $speed');
-    expect(speed.tokensPerSecond, greaterThan(0));
-    final after = await BitNet.expectedSpeed(BitNetCatalog.defaultModel);
-    expect(after, (tokensPerSecond: speed.tokensPerSecond, measured: true));
+      final speed = await ai.measureSpeed();
+      // ignore: avoid_print
+      print(
+        'estimated ${before.tokensPerSecond.toStringAsFixed(1)} tok/s, '
+        'measured $speed',
+      );
+      expect(speed.tokensPerSecond, greaterThan(0));
+      final after = await BitNet.expectedSpeed(BitNetCatalog.defaultModel);
+      expect(after, (tokensPerSecond: speed.tokensPerSecond, measured: true));
 
-    // "Restart the app": the chat is still there, and the model knows it.
-    await ai.dispose();
-    ai = await BitNet.start(
-      options: const GenerationOptions(maxNewTokens: 24, temperature: 0),
-    );
-    expect(ai.session.transcript, hasLength(2));
-    final again = await ai.chat('What is my name?').join();
-    // ignore: avoid_print
-    print('after the restart: $again (${ai.session.lastPromptStats})');
-    expect(again, contains('Sam'));
-    await ai.dispose();
-  },
-      skip: _modelPath == null ? 'set BITNET_MODEL to run' : null,
-      timeout: const Timeout(Duration(minutes: 5)));
+      // "Restart the app": the chat is still there, and the model knows it.
+      await ai.dispose();
+      ai = await BitNet.start(
+        options: const GenerationOptions(maxNewTokens: 24, temperature: 0),
+      );
+      expect(ai.session.transcript, hasLength(2));
+      final again = await ai.chat('What is my name?').join();
+      // ignore: avoid_print
+      print('after the restart: $again (${ai.session.lastPromptStats})');
+      expect(again, contains('Sam'));
+      await ai.dispose();
+    },
+    skip: _modelPath == null ? 'set BITNET_MODEL to run' : null,
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
 }

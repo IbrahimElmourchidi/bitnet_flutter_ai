@@ -3,9 +3,7 @@ import 'package:bitnet_flutter_ai/src/session/chat_templates.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final turns = [
-    const ChatTurn(ChatRole.user, 'hi'),
-  ];
+  final turns = [const ChatTurn(ChatRole.user, 'hi')];
 
   group('chat templates', () {
     test('every ChatTemplateFamily resolves to a spec with stop markers', () {
@@ -17,8 +15,7 @@ void main() {
       }
     });
 
-    test('bitnetLabeled uses Human:/BITNETAssistant: labels, system folded in',
-        () {
+    test('bitnetLabeled uses Human:/BITNETAssistant: labels, system folded in', () {
       final out = chatTemplateFor(ChatTemplateFamily.bitnetLabeled)
           .format(turns, 'You are helpful.');
       // No <|begin_of_text|> literal (llama.cpp prepends BOS via addBos). The
@@ -36,21 +33,26 @@ void main() {
       expect(out, isNot(contains('hi\n\nBITNETAssistant')));
     });
 
-    test('bitnetLabeled closes every completed turn (multi-turn) with <|eot_id|>',
-        () {
-      final multi = [
-        const ChatTurn(ChatRole.user, 'first'),
-        const ChatTurn(ChatRole.assistant, 'reply one'),
-        const ChatTurn(ChatRole.user, 'second'),
-      ];
-      final out =
-          chatTemplateFor(ChatTemplateFamily.bitnetLabeled).format(multi, null);
-      // Two completed turns (user1, assistant1) + open user2 cue → exactly three
-      // <|eot_id|> delimiters: after "first", after "reply one", after "second".
-      expect('<|eot_id|>'.allMatches(out).length, 3);
-      expect(out, contains('first<|eot_id|>BITNETAssistant: reply one<|eot_id|>'));
-      expect(out, endsWith('second<|eot_id|>BITNETAssistant:'));
-    });
+    test(
+      'bitnetLabeled closes every completed turn (multi-turn) with <|eot_id|>',
+      () {
+        final multi = [
+          const ChatTurn(ChatRole.user, 'first'),
+          const ChatTurn(ChatRole.assistant, 'reply one'),
+          const ChatTurn(ChatRole.user, 'second'),
+        ];
+        final out = chatTemplateFor(ChatTemplateFamily.bitnetLabeled)
+            .format(multi, null);
+        // Two completed turns (user1, assistant1) + open user2 cue → exactly three
+        // <|eot_id|> delimiters: after "first", after "reply one", after "second".
+        expect('<|eot_id|>'.allMatches(out).length, 3);
+        expect(
+          out,
+          contains('first<|eot_id|>BITNETAssistant: reply one<|eot_id|>'),
+        );
+        expect(out, endsWith('second<|eot_id|>BITNETAssistant:'));
+      },
+    );
 
     test('a generated reply is rendered verbatim in every template', () {
       final reply = ChatTurn(ChatRole.assistant, 'Sure.');
@@ -60,10 +62,14 @@ void main() {
         reply,
         const ChatTurn(ChatRole.user, 'q2'),
       ];
-      expect(chatTemplateFor(ChatTemplateFamily.bitnetLabeled).format(turns, null),
-          contains('BITNETAssistant: Sure.\n<|eot_id|>'));
-      expect(chatTemplateFor(ChatTemplateFamily.chatml).format(turns, null),
-          contains('<|im_start|>assistant\n Sure.\n<|im_end|>'));
+      expect(
+        chatTemplateFor(ChatTemplateFamily.bitnetLabeled).format(turns, null),
+        contains('BITNETAssistant: Sure.\n<|eot_id|>'),
+      );
+      expect(
+        chatTemplateFor(ChatTemplateFamily.chatml).format(turns, null),
+        contains('<|im_start|>assistant\n Sure.\n<|im_end|>'),
+      );
     });
 
     test('falconTagged uses <|role|> tags, open <|assistant|> cue, no BOS', () {
@@ -73,8 +79,10 @@ void main() {
       expect(out, contains('<|system|>\nYou are helpful.\n'));
       expect(out, contains('<|user|>\nhi\n'));
       expect(out, endsWith('<|assistant|>\n'));
-      expect(chatTemplateFor(ChatTemplateFamily.falconTagged).stopMarkers,
-          contains('<|endoftext|>'));
+      expect(
+        chatTemplateFor(ChatTemplateFamily.falconTagged).stopMarkers,
+        contains('<|endoftext|>'),
+      );
     });
 
     test('chatml uses <|im_start|>/<|im_end|> and open assistant cue', () {
@@ -83,8 +91,10 @@ void main() {
       expect(out, contains('<|im_start|>system\nYou are helpful.<|im_end|>\n'));
       expect(out, contains('<|im_start|>user\nhi<|im_end|>\n'));
       expect(out, endsWith('<|im_start|>assistant\n'));
-      expect(chatTemplateFor(ChatTemplateFamily.chatml).stopMarkers,
-          contains('<|im_end|>'));
+      expect(
+        chatTemplateFor(ChatTemplateFamily.chatml).stopMarkers,
+        contains('<|im_end|>'),
+      );
     });
 
     test('chatmlQwen3 prefills an empty think block', () {
@@ -95,8 +105,8 @@ void main() {
     });
 
     test('empty system prompt is omitted', () {
-      final out =
-          chatTemplateFor(ChatTemplateFamily.falconTagged).format(turns, '');
+      final out = chatTemplateFor(ChatTemplateFamily.falconTagged)
+          .format(turns, '');
       expect(out, isNot(contains('<|system|>')));
     });
   });

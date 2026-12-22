@@ -54,10 +54,10 @@ abstract final class ModelCache {
     final key = model.ggufFileName;
     // Block body on purpose: `=> _inFlight.remove(key)` would return this very
     // future to whenComplete, which then waits on itself forever.
-    return _inFlight[key] ??=
-        _ensureModel(model, onProgress, client).whenComplete(() {
-      _inFlight.remove(key);
-    });
+    return _inFlight[key] ??= _ensureModel(model, onProgress, client)
+        .whenComplete(() {
+          _inFlight.remove(key);
+        });
   }
 
   static final Map<String, Future<String>> _inFlight = {};
@@ -77,8 +77,10 @@ abstract final class ModelCache {
     // Fast path: file exists — verify hash, return if good.
     if (modelFile.existsSync()) {
       if (!model.hasPinnedHash) {
-        BitNetLog.log('cache',
-            'WARNING: SHA-256 not pinned for ${model.ggufFileName}; not verified');
+        BitNetLog.log(
+          'cache',
+          'WARNING: SHA-256 not pinned for ${model.ggufFileName}; not verified',
+        );
         return modelFile.path;
       }
       // Skip re-hashing when this exact file already passed. Hashing a 1.1 GB
@@ -163,10 +165,12 @@ abstract final class ModelCache {
     Iterable<BitNetModelInfo> models,
   ) async {
     final dir = await _cacheDir();
-    final entries = await Future.wait(models.map((m) async {
-      final cached = await File(p.join(dir.path, m.ggufFileName)).exists();
-      return MapEntry(m.id, cached);
-    }));
+    final entries = await Future.wait(
+      models.map((m) async {
+        final cached = await File(p.join(dir.path, m.ggufFileName)).exists();
+        return MapEntry(m.id, cached);
+      }),
+    );
     return Map<String, bool>.fromEntries(entries);
   }
 
@@ -177,7 +181,8 @@ abstract final class ModelCache {
     await _deleteIfExists(File(p.join(dir.path, model.ggufFileName)));
     await _deleteIfExists(File(p.join(dir.path, '${model.ggufFileName}.part')));
     await _deleteIfExists(
-        File(p.join(dir.path, '${model.ggufFileName}.verified')));
+      File(p.join(dir.path, '${model.ggufFileName}.verified')),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -234,7 +239,8 @@ abstract final class ModelCache {
       await response.stream.drain<void>();
       await _deleteIfExists(tempFile);
       throw BitNetDownloadException(
-          'Server resumed at the wrong offset ($contentRange); restarting.');
+        'Server resumed at the wrong offset ($contentRange); restarting.',
+      );
     }
     final isResume = response.statusCode == 206 && existingBytes > 0;
     final startBytes = isResume ? existingBytes : 0;
@@ -242,7 +248,9 @@ abstract final class ModelCache {
     // Authoritative total: the server's, else the catalog's.
     final totalFromRange = contentRange == null
         ? null
-        : int.tryParse(contentRange.substring(contentRange.lastIndexOf('/') + 1));
+        : int.tryParse(
+            contentRange.substring(contentRange.lastIndexOf('/') + 1),
+          );
     final expectedTotal = isResume
         ? (totalFromRange ?? model.ggufSizeBytes)
         : (response.contentLength ?? model.ggufSizeBytes);
@@ -260,8 +268,10 @@ abstract final class ModelCache {
         sink.add(chunk);
         receivedBytes += chunk.length;
         if (expectedTotal > 0) {
-          final fraction =
-              ((startBytes + receivedBytes) / expectedTotal).clamp(0.0, 1.0);
+          final fraction = ((startBytes + receivedBytes) / expectedTotal).clamp(
+            0.0,
+            1.0,
+          );
           if (fraction - lastReported >= _progressEpsilon || fraction >= 1.0) {
             lastReported = fraction;
             onProgress(fraction);
@@ -271,7 +281,8 @@ abstract final class ModelCache {
     } catch (e) {
       await sink.close();
       throw BitNetDownloadException(
-          'Stream error during model download (will resume): $e');
+        'Stream error during model download (will resume): $e',
+      );
     }
     await sink.close();
 
@@ -281,7 +292,8 @@ abstract final class ModelCache {
     final have = startBytes + receivedBytes;
     if (expectedTotal > 0 && have < expectedTotal) {
       throw BitNetDownloadException(
-          'Download incomplete: $have of $expectedTotal bytes (will resume)');
+        'Download incomplete: $have of $expectedTotal bytes (will resume)',
+      );
     }
 
     // Always land on a final value, even when the byte total was unknown or the
@@ -302,7 +314,10 @@ abstract final class ModelCache {
   /// The hash runs on a short-lived background isolate: SHA-256 over a
   /// multi-gigabyte file is pure Dart CPU work, and on the calling isolate it
   /// blocks whatever runs there — for the default engine, the UI thread.
-  static Future<(bool, String)> _verifySha256(File file, String expectedHex) async {
+  static Future<(bool, String)> _verifySha256(
+    File file,
+    String expectedHex,
+  ) async {
     // Bind the path to a local so the isolate closure captures only a String —
     // a File instance is not guaranteed to be sendable.
     final path = file.path;
@@ -351,8 +366,9 @@ abstract final class ModelCache {
   ) async {
     try {
       final stat = modelFile.statSync();
-      await stampFile
-          .writeAsString(_stampContent(expectedHex, stat.size, stat.modified));
+      await stampFile.writeAsString(
+        _stampContent(expectedHex, stat.size, stat.modified),
+      );
     } catch (_) {
       // Best-effort only: failing to write the stamp costs a re-hash next
       // load, which is never a correctness problem.

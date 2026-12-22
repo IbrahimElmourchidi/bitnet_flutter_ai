@@ -17,7 +17,10 @@ import 'generation_options.dart';
 
 @JS('BitNetWasm.bn_init')
 external JSPromise<JSAny?> _jsInit(
-    JSString modelPath, JSNumber nCtx, JSNumber nThreads);
+  JSString modelPath,
+  JSNumber nCtx,
+  JSNumber nThreads,
+);
 
 /// `{ok, error}` from bn_set_sampling.
 extension type _OkResult._(JSObject _) implements JSObject {
@@ -43,24 +46,33 @@ extension type _NextResult._(JSObject _) implements JSObject {
 
 @JS('BitNetWasm.bn_set_sampling')
 external JSPromise<_OkResult> _jsSetSampling(
-    JSAny ctx,
-    JSNumber temperature,
-    JSNumber topK,
-    JSNumber topP,
-    JSNumber repeatPenalty,
-    JSNumber repeatLastN,
-    JSNumber seed,
-    JSString grammar);
+  JSAny ctx,
+  JSNumber temperature,
+  JSNumber topK,
+  JSNumber topP,
+  JSNumber repeatPenalty,
+  JSNumber repeatLastN,
+  JSNumber seed,
+  JSString grammar,
+);
 
 @JS('BitNetWasm.bn_prompt')
 external JSPromise<_PromptResult> _jsPrompt(
-    JSAny ctx, JSString prompt, JSNumber addBos, JSNumber slot);
+  JSAny ctx,
+  JSString prompt,
+  JSNumber addBos,
+  JSNumber slot,
+);
 
 @JS('BitNetWasm.bn_next_token')
 external JSPromise<_NextResult> _jsNextToken(JSAny ctx);
 
 @JS('BitNetWasm.bn_token_count')
-external JSPromise<JSNumber> _jsTokenCount(JSAny ctx, JSString text, JSNumber addBos);
+external JSPromise<JSNumber> _jsTokenCount(
+  JSAny ctx,
+  JSString text,
+  JSNumber addBos,
+);
 
 @JS('BitNetWasm.bn_free')
 external JSPromise<JSAny?> _jsFree(JSAny ctx);
@@ -71,8 +83,13 @@ external JSPromise<JSAny?> _jsFree(JSAny ctx);
 /// checked) is refused and not kept. [onProgress] receives a fraction in
 /// [0, 1].
 @JS('BitNetWasm.provisionModel')
-external JSPromise<JSAny?> _jsProvisionModel(JSString url, JSString fsPath,
-    JSNumber sizeBytes, JSString sha256, JSFunction onProgress);
+external JSPromise<JSAny?> _jsProvisionModel(
+  JSString url,
+  JSString fsPath,
+  JSNumber sizeBytes,
+  JSString sha256,
+  JSFunction onProgress,
+);
 
 @JS('BitNetWasm')
 external JSAny? get _bitNetWasm;
@@ -241,8 +258,12 @@ class WebEngine implements BitNetEngine {
     return controller.stream;
   }
 
-  Future<void> _generate(String prompt, GenerationOptions o, _WebRun run,
-      StreamController<TokenEvent> out) async {
+  Future<void> _generate(
+    String prompt,
+    GenerationOptions o,
+    _WebRun run,
+    StreamController<TokenEvent> out,
+  ) async {
     final ctx = _ctx;
     if (!_loaded || ctx == null) throw const BitNetNotLoadedException();
 
@@ -260,21 +281,30 @@ class WebEngine implements BitNetEngine {
       ).toDart;
       if (!r.ok) {
         throw BitNetInferenceException(
-            message: 'bn_set_sampling failed', nativeError: r.error);
+          message: 'bn_set_sampling failed',
+          nativeError: r.error,
+        );
       }
       _sampler = o;
     }
 
     final p = await _jsPrompt(
-            ctx, prompt.toJS, (o.addBos ? 1 : 0).toJS, o.cacheSlot.toJS)
-        .toDart;
+      ctx,
+      prompt.toJS,
+      (o.addBos ? 1 : 0).toJS,
+      o.cacheSlot.toJS,
+    ).toDart;
     if (p.rc != 0) {
       final err = p.error;
       if (err != null && err.startsWith('prompt_too_long:')) {
         throw BitNetPromptTooLongException(
-            err.substring('prompt_too_long:'.length).trim());
+          err.substring('prompt_too_long:'.length).trim(),
+        );
       }
-      throw BitNetInferenceException(message: 'bn_prompt failed', nativeError: err);
+      throw BitNetInferenceException(
+        message: 'bn_prompt failed',
+        nativeError: err,
+      );
     }
 
     final utf8 = Utf8StreamDecoder();
@@ -303,7 +333,9 @@ class WebEngine implements BitNetEngine {
       if (bytes == null) {
         if (r.done) break;
         throw BitNetInferenceException(
-            message: 'bn_next_token failed', nativeError: r.error);
+          message: 'bn_next_token failed',
+          nativeError: r.error,
+        );
       }
       count++;
       pendingLp.add(r.logprob);
@@ -323,8 +355,11 @@ class WebEngine implements BitNetEngine {
   Future<int> countTokens(String text, {bool addBos = false}) async {
     final ctx = _ctx;
     if (!_loaded || ctx == null) throw const BitNetNotLoadedException();
-    final n = (await _jsTokenCount(ctx, text.toJS, (addBos ? 1 : 0).toJS).toDart)
-        .toDartInt;
+    final n = (await _jsTokenCount(
+      ctx,
+      text.toJS,
+      (addBos ? 1 : 0).toJS,
+    ).toDart).toDartInt;
     if (n < 0) {
       throw const BitNetInferenceException(message: 'bn_token_count failed');
     }

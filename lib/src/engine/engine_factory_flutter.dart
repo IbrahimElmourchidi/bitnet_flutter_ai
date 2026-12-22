@@ -23,7 +23,10 @@ BitNetEngine createEngine({required BitNetModelInfo model, int? threads}) =>
 Future<void> _checkRam(BitNetModelInfo model) async {
   final ram = await DeviceInspector.instance.totalPhysicalRamBytes();
   if (!model.fitsRam(ram)) {
-    throw BitNetUnsupportedDeviceException(ram,
-        requiredRamBytes: model.minimumRamBytes, modelName: model.displayName);
+    throw BitNetUnsupportedDeviceException(
+      ram,
+      requiredRamBytes: model.minimumRamBytes,
+      modelName: model.displayName,
+    );
   }
 }

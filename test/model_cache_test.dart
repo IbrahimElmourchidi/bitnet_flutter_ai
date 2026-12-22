@@ -97,11 +97,9 @@ void main() {
     final model = _modelForBytes(fullBytes);
 
     // Pre-create a partial file with the first 3 bytes.
-    final partFile = File(p.join(
-      tempDir.path,
-      'bitnet_flutter_ai',
-      '${model.ggufFileName}.part',
-    ));
+    final partFile = File(
+      p.join(tempDir.path, 'bitnet_flutter_ai', '${model.ggufFileName}.part'),
+    );
     await partFile.parent.create(recursive: true);
     await partFile.writeAsBytes(fullBytes.sublist(0, 3));
 
@@ -115,11 +113,7 @@ void main() {
       );
     });
 
-    await ModelCache.ensureModel(
-      model,
-      onProgress: (_) {},
-      client: client,
-    );
+    await ModelCache.ensureModel(model, onProgress: (_) {}, client: client);
 
     expect(rangeHeader, 'bytes=3-');
   });
@@ -128,8 +122,12 @@ void main() {
     final dir = Directory(p.join(tempDir.path, 'bitnet_flutter_ai'));
     await dir.create(recursive: true);
 
-    final modelFile = File(p.join(dir.path, BitNetCatalog.bitnet2B4T.ggufFileName));
-    final partFile = File(p.join(dir.path, '${BitNetCatalog.bitnet2B4T.ggufFileName}.part'));
+    final modelFile = File(
+      p.join(dir.path, BitNetCatalog.bitnet2B4T.ggufFileName),
+    );
+    final partFile = File(
+      p.join(dir.path, '${BitNetCatalog.bitnet2B4T.ggufFileName}.part'),
+    );
     await modelFile.writeAsBytes([1]);
     await partFile.writeAsBytes([1]);
 
@@ -140,8 +138,9 @@ void main() {
   });
 
   group('download edge cases', () {
-    File part(BitNetModelInfo m) =>
-        File(p.join(tempDir.path, 'bitnet_flutter_ai', '${m.ggufFileName}.part'));
+    File part(BitNetModelInfo m) => File(
+      p.join(tempDir.path, 'bitnet_flutter_ai', '${m.ggufFileName}.part'),
+    );
     File done(BitNetModelInfo m) =>
         File(p.join(tempDir.path, 'bitnet_flutter_ai', m.ggufFileName));
 
@@ -149,27 +148,39 @@ void main() {
       final bytes = List<int>.generate(100, (i) => i);
       final model = _modelForBytes(bytes);
       // Server promises 100 bytes, closes cleanly after 40.
-      final client = MockClient.streaming((req, _) async => http.StreamedResponse(
-            Stream.value(bytes.sublist(0, 40)),
-            200,
-            contentLength: 100,
-          ));
+      final client = MockClient.streaming(
+        (req, _) async => http.StreamedResponse(
+          Stream.value(bytes.sublist(0, 40)),
+          200,
+          contentLength: 100,
+        ),
+      );
       await expectLater(
         ModelCache.ensureModel(model, onProgress: (_) {}, client: client),
         throwsA(isA<BitNetDownloadException>()),
       );
       expect(done(model).existsSync(), isFalse);
-      expect(part(model).lengthSync(), 40, reason: 'resume from byte 40 next time');
+      expect(
+        part(model).lengthSync(),
+        40,
+        reason: 'resume from byte 40 next time',
+      );
 
       // The retry resumes from byte 40 and completes.
       String? range;
       final resume = MockClient((req) async {
         range = req.headers['range'];
-        return http.Response.bytes(bytes.sublist(40), 206,
-            headers: {'content-range': 'bytes 40-99/100'});
+        return http.Response.bytes(
+          bytes.sublist(40),
+          206,
+          headers: {'content-range': 'bytes 40-99/100'},
+        );
       });
-      final path =
-          await ModelCache.ensureModel(model, onProgress: (_) {}, client: resume);
+      final path = await ModelCache.ensureModel(
+        model,
+        onProgress: (_) {},
+        client: resume,
+      );
       expect(range, 'bytes=40-');
       expect(File(path).readAsBytesSync(), bytes);
     });
@@ -180,8 +191,11 @@ void main() {
       await part(model).parent.create(recursive: true);
       await part(model).writeAsBytes(bytes);
       final client = MockClient((_) async => http.Response('', 416));
-      final path =
-          await ModelCache.ensureModel(model, onProgress: (_) {}, client: client);
+      final path = await ModelCache.ensureModel(
+        model,
+        onProgress: (_) {},
+        client: client,
+      );
       expect(File(path).readAsBytesSync(), bytes);
       expect(part(model).existsSync(), isFalse);
     });
@@ -191,9 +205,13 @@ void main() {
       final model = _modelForBytes(bytes);
       await part(model).parent.create(recursive: true);
       await part(model).writeAsBytes(bytes.sublist(0, 4));
-      final client = MockClient((_) async => http.Response.bytes(
-          bytes.sublist(2), 206,
-          headers: {'content-range': 'bytes 2-9/10'}));
+      final client = MockClient(
+        (_) async => http.Response.bytes(
+          bytes.sublist(2),
+          206,
+          headers: {'content-range': 'bytes 2-9/10'},
+        ),
+      );
       await expectLater(
         ModelCache.ensureModel(model, onProgress: (_) {}, client: client),
         throwsA(isA<BitNetDownloadException>()),
@@ -207,8 +225,13 @@ void main() {
       final client = MockClient((_) async => http.Response.bytes(bytes, 200));
       await expectLater(
         ModelCache.ensureModel(model, onProgress: (_) {}, client: client),
-        throwsA(isA<BitNetHashMismatchException>().having(
-            (e) => e.actualHash, 'actualHash', sha256.convert(bytes).toString())),
+        throwsA(
+          isA<BitNetHashMismatchException>().having(
+            (e) => e.actualHash,
+            'actualHash',
+            sha256.convert(bytes).toString(),
+          ),
+        ),
       );
     });
 
@@ -254,7 +277,9 @@ class _FakePathProvider extends Fake
   Future<String?> getDownloadsPath() async => _basePath;
 
   @override
-  Future<List<String>?> getExternalStoragePaths({StorageDirectory? type}) async => null;
+  Future<List<String>?> getExternalStoragePaths({
+    StorageDirectory? type,
+  }) async => null;
 
   @override
   Future<String?> getExternalStoragePath() async => null;

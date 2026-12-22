@@ -19,7 +19,8 @@ import 'package:bitnet_flutter_ai/bitnet_core.dart';
 import 'package:bitnet_flutter_ai/src/engine/engine_native.dart'
     show NativeEngine;
 
-final _usage = '''
+final _usage =
+    '''
 bitnet_chat — a persistent on-device chat in the terminal.
 
 Options:
@@ -107,14 +108,20 @@ Future<void> main(List<String> argv) async {
 
   var model = _modelById(args['model'] ?? BitNetCatalog.defaultModel.id);
   if (model == null) {
-    stderr.writeln('Unknown model "${args['model']}". Try /models ids: '
-        '${BitNetCatalog.all.map((m) => m.id).join(', ')}');
+    stderr.writeln(
+      'Unknown model "${args['model']}". Try /models ids: '
+      '${BitNetCatalog.all.map((m) => m.id).join(', ')}',
+    );
     exitCode = 64;
     return;
   }
 
-  var engine = await _loadEngine(model, args['model-file'], session,
-      restoreSnapshot: snapshots);
+  var engine = await _loadEngine(
+    model,
+    args['model-file'],
+    session,
+    restoreSnapshot: snapshots,
+  );
   if (engine == null) {
     exitCode = 1;
     return;
@@ -124,7 +131,9 @@ Future<void> main(List<String> argv) async {
     stderr.writeln(snapshots ? 'Saving chat and KV snapshot…' : 'Saving chat…');
     final sw = Stopwatch()..start();
     await session.persist(snapshot: snapshots);
-    stderr.writeln('Saved in ${sw.elapsedMilliseconds} ms (${store is FileChatStore ? store.directory.path : 'store'}).');
+    stderr.writeln(
+      'Saved in ${sw.elapsedMilliseconds} ms (${store is FileChatStore ? store.directory.path : 'store'}).',
+    );
     await engine?.dispose();
   }
 
@@ -136,22 +145,27 @@ Future<void> main(List<String> argv) async {
   }
 
   // Interactive mode.
-  stderr.writeln(session.transcript.isEmpty
-      ? 'New chat with ${model.displayName}. /help for commands.'
-      : 'Continuing a chat of ${session.transcript.length} messages '
-          'with ${model.displayName}. /history to see it, /help for commands.');
+  stderr.writeln(
+    session.transcript.isEmpty
+        ? 'New chat with ${model.displayName}. /help for commands.'
+        : 'Continuing a chat of ${session.transcript.length} messages '
+              'with ${model.displayName}. /history to see it, /help for commands.',
+  );
 
   var replying = false;
   final sigint = ProcessSignal.sigint.watch().listen((_) {
     if (replying) {
       session.stop();
     } else {
-      stderr.writeln('\n(Ctrl-C again while idle does nothing; /quit or Ctrl-D to exit)');
+      stderr.writeln(
+        '\n(Ctrl-C again while idle does nothing; /quit or Ctrl-D to exit)',
+      );
     }
   });
 
   final lines = StreamIterator(
-      stdin.transform(utf8.decoder).transform(const LineSplitter()));
+    stdin.transform(utf8.decoder).transform(const LineSplitter()),
+  );
   while (true) {
     stdout.write('\nyou> ');
     if (!await lines.moveNext()) break; // Ctrl-D
@@ -179,30 +193,40 @@ Future<void> main(List<String> argv) async {
         _printTranscript(session);
       case '/window':
         stdout.writeln('system: ${session.systemPrompt ?? '(none)'}');
-        stdout.writeln('facts:  ${session.facts.isEmpty ? '(none)' : session.facts.join(' | ')}');
+        stdout.writeln(
+          'facts:  ${session.facts.isEmpty ? '(none)' : session.facts.join(' | ')}',
+        );
         for (final t in session.history) {
           stdout.writeln('${t.role.name.padRight(9)} ${_oneLine(t.content)}');
         }
       case '/facts':
-        stdout.writeln(session.facts.isEmpty
-            ? '(no facts yet)'
-            : session.facts.map((f) => '- $f').join('\n'));
+        stdout.writeln(
+          session.facts.isEmpty
+              ? '(no facts yet)'
+              : session.facts.map((f) => '- $f').join('\n'),
+        );
       case '/fact':
         session.addFact(rest);
         stdout.writeln('Remembered: $rest');
       case '/unfact':
-        stdout.writeln(session.removeFact(rest) ? 'Forgotten.' : 'No such fact.');
+        stdout.writeln(
+          session.removeFact(rest) ? 'Forgotten.' : 'No such fact.',
+        );
       case '/undo':
         final undone = await session.undoLastExchange();
-        stdout.writeln(undone == null ? 'Nothing to undo.' : 'Removed: ${_oneLine(undone)}');
+        stdout.writeln(
+          undone == null ? 'Nothing to undo.' : 'Removed: ${_oneLine(undone)}',
+        );
       case '/retry':
         replying = true;
         await _turn(session, session.regenerate());
         replying = false;
       case '/compact':
         await session.compact();
-        stdout.writeln('Window: ${session.history.length} entries, '
-            '${session.facts.length} facts.');
+        stdout.writeln(
+          'Window: ${session.history.length} entries, '
+          '${session.facts.length} facts.',
+        );
       case '/clear':
         await session.clear(keepFacts: rest == 'keep');
         stdout.writeln('Started over.');
@@ -210,20 +234,31 @@ Future<void> main(List<String> argv) async {
         final sw = Stopwatch()..start();
         await session.save();
         final snap = snapshots && await session.saveSnapshot();
-        stdout.writeln('Saved${snap ? ' with KV snapshot' : ''} '
-            'in ${sw.elapsedMilliseconds} ms.');
+        stdout.writeln(
+          'Saved${snap ? ' with KV snapshot' : ''} '
+          'in ${sw.elapsedMilliseconds} ms.',
+        );
       case '/stats':
         _printStats(session);
       case '/recalled':
         final r = session.lastRecalled;
-        stdout.writeln(r.isEmpty
-            ? '(nothing recalled for the last message)'
-            : r.map((m) => '${m.role == ChatRole.user ? 'you' : 'ai '}: '
-                '${_oneLine(m.text)}').join('\n'));
+        stdout.writeln(
+          r.isEmpty
+              ? '(nothing recalled for the last message)'
+              : r
+                    .map(
+                      (m) =>
+                          '${m.role == ChatRole.user ? 'you' : 'ai '}: '
+                          '${_oneLine(m.text)}',
+                    )
+                    .join('\n'),
+        );
       case '/models':
         for (final m in BitNetCatalog.all) {
-          stdout.writeln('${m.id == model!.id ? '*' : ' '} ${m.id.padRight(44)} '
-              '${m.displayName} (${m.engineBackend.name})');
+          stdout.writeln(
+            '${m.id == model!.id ? '*' : ' '} ${m.id.padRight(44)} '
+            '${m.displayName} (${m.engineBackend.name})',
+          );
         }
       case '/model':
         final next = _modelById(rest);
@@ -234,11 +269,20 @@ Future<void> main(List<String> argv) async {
         if (snapshots) await session.saveSnapshot();
         final old = await session.detachEngine();
         await old?.dispose();
-        engine = await _loadEngine(next, null, session, restoreSnapshot: snapshots);
+        engine = await _loadEngine(
+          next,
+          null,
+          session,
+          restoreSnapshot: snapshots,
+        );
         if (engine == null) {
           stdout.writeln('Back to ${model!.displayName}.');
-          engine = await _loadEngine(model, args['model-file'], session,
-              restoreSnapshot: snapshots);
+          engine = await _loadEngine(
+            model,
+            args['model-file'],
+            session,
+            restoreSnapshot: snapshots,
+          );
           if (engine == null) {
             await sigint.cancel();
             exitCode = 1;
@@ -278,21 +322,27 @@ Future<void> _turn(BitNetSession session, Stream<String> reply) async {
   final u = session.contextUsage;
   final secs = sw.elapsedMilliseconds / 1000;
   final recalled = session.lastRecalled.length;
-  stderr.writeln('  [${p == null ? '' : 'prompt ${p.tokens} tok, ${p.reused} reused, '
-      '${p.prefilled} processed · '}'
-      'first text after ${firstMs ?? '-'} ms · ${secs.toStringAsFixed(1)} s total, '
-      '$chunks chunks'
-      '${u == null ? '' : ' · context ${(u.fraction * 100).round()}% of budget'}'
-      '${recalled == 0 ? '' : ' · $recalled earlier messages recalled'}]');
+  stderr.writeln(
+    '  [${p == null ? '' : 'prompt ${p.tokens} tok, ${p.reused} reused, '
+              '${p.prefilled} processed · '}'
+    'first text after ${firstMs ?? '-'} ms · ${secs.toStringAsFixed(1)} s total, '
+    '$chunks chunks'
+    '${u == null ? '' : ' · context ${(u.fraction * 100).round()}% of budget'}'
+    '${recalled == 0 ? '' : ' · $recalled earlier messages recalled'}]',
+  );
   // Compaction runs after the reply, while you read it; say when it did.
   final between = Stopwatch()..start();
-  unawaited(session.whenIdle().then((_) {
-    if (between.elapsedMilliseconds < 200) return;
-    final u = session.contextUsage;
-    stderr.writeln('  [compacted between turns in '
+  unawaited(
+    session.whenIdle().then((_) {
+      if (between.elapsedMilliseconds < 200) return;
+      final u = session.contextUsage;
+      stderr.writeln(
+        '  [compacted between turns in '
         '${(between.elapsedMilliseconds / 1000).toStringAsFixed(1)} s'
-        '${u == null ? '' : ' · context now ${(u.fraction * 100).round()}%'}]');
-  }));
+        '${u == null ? '' : ' · context now ${(u.fraction * 100).round()}%'}]',
+      );
+    }),
+  );
 }
 
 void _printStats(BitNetSession session) {
@@ -301,15 +351,21 @@ void _printStats(BitNetSession session) {
   stdout
     ..writeln('model:      ${session.model?.displayName ?? '(none)'}')
     ..writeln('transcript: ${session.transcript.length} messages')
-    ..writeln('window:     ${session.history.length} entries '
-        '(max ${session.maxHistoryTurns}), ${session.facts.length} facts')
-    ..writeln(u == null
-        ? 'context:    (no turn yet)'
-        : 'context:    ${u.promptTokens} / ${u.budget} tokens '
-            '(${(u.fraction * 100).round()}%)')
-    ..writeln(p == null
-        ? 'cache:      (no turn yet)'
-        : 'cache:      ${p.reused} of ${p.tokens} prompt tokens reused');
+    ..writeln(
+      'window:     ${session.history.length} entries '
+      '(max ${session.maxHistoryTurns}), ${session.facts.length} facts',
+    )
+    ..writeln(
+      u == null
+          ? 'context:    (no turn yet)'
+          : 'context:    ${u.promptTokens} / ${u.budget} tokens '
+                '(${(u.fraction * 100).round()}%)',
+    )
+    ..writeln(
+      p == null
+          ? 'cache:      (no turn yet)'
+          : 'cache:      ${p.reused} of ${p.tokens} prompt tokens reused',
+    );
 }
 
 void _printTranscript(BitNetSession session) {
@@ -319,8 +375,10 @@ void _printTranscript(BitNetSession session) {
   }
   for (final m in session.transcript) {
     final at = m.at.toIso8601String().substring(0, 19).replaceFirst('T', ' ');
-    stdout.writeln('[$at] ${m.role == ChatRole.user ? 'you' : 'ai '}: ${m.text}'
-        '${m.interrupted ? ' [interrupted]' : ''}');
+    stdout.writeln(
+      '[$at] ${m.role == ChatRole.user ? 'you' : 'ai '}: ${m.text}'
+      '${m.interrupted ? ' [interrupted]' : ''}',
+    );
   }
 }
 
@@ -339,13 +397,18 @@ BitNetModelInfo? _modelById(String id) {
 /// Loads [model] and attaches it to [session]; `null` (after printing why)
 /// when it cannot be loaded.
 Future<BitNetEngine?> _loadEngine(
-    BitNetModelInfo model, String? file, BitNetSession session,
-    {required bool restoreSnapshot}) async {
+  BitNetModelInfo model,
+  String? file,
+  BitNetSession session, {
+  required bool restoreSnapshot,
+}) async {
   final path = file ?? _findModel(model);
   if (path == null) {
-    stderr.writeln('${model.ggufFileName} not found. Download it from\n'
-        '  ${model.ggufDownloadUrl}\n'
-        'into ~/.local/share/bitnet_flutter_ai, or pass --model-file.');
+    stderr.writeln(
+      '${model.ggufFileName} not found. Download it from\n'
+      '  ${model.ggufDownloadUrl}\n'
+      'into ~/.local/share/bitnet_flutter_ai, or pass --model-file.',
+    );
     return null;
   }
   stderr.writeln('Loading ${model.displayName} from $path…');
@@ -360,12 +423,16 @@ Future<BitNetEngine?> _loadEngine(
   }
   stderr.writeln('Loaded in ${sw.elapsedMilliseconds} ms.');
   sw.reset();
-  final restored =
-      await session.attachEngine(engine, restoreSnapshot: restoreSnapshot);
+  final restored = await session.attachEngine(
+    engine,
+    restoreSnapshot: restoreSnapshot,
+  );
   if (restored) {
     stderr.writeln('KV snapshot restored in ${sw.elapsedMilliseconds} ms.');
   } else if (restoreSnapshot && session.transcript.isNotEmpty) {
-    stderr.writeln('No KV snapshot for this model: the first reply re-reads the window.');
+    stderr.writeln(
+      'No KV snapshot for this model: the first reply re-reads the window.',
+    );
   }
   return engine;
 }
@@ -393,7 +460,13 @@ String? _findModel(BitNetModelInfo model) {
 Map<String, String?> _parse(List<String> argv) {
   const flags = {'help', 'show', 'no-snapshot', 'verbose'};
   const options = {
-    'model', 'model-file', 'store', 'system', 'say', 'max-tokens', 'recall',
+    'model',
+    'model-file',
+    'store',
+    'system',
+    'say',
+    'max-tokens',
+    'recall',
     'compact-at',
   };
   final out = <String, String?>{};

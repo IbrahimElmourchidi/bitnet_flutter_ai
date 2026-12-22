@@ -83,8 +83,12 @@ class BitNet {
         store: store,
         options: options,
       );
-      return BitNet._(device, session, engine,
-          saveInBackground ? session.watchAppLifecycle() : null);
+      return BitNet._(
+        device,
+        session,
+        engine,
+        saveInBackground ? session.watchAppLifecycle() : null,
+      );
     } catch (_) {
       await engine.dispose();
       rethrow;
@@ -96,16 +100,20 @@ class BitNet {
   static Future<BitNetModelInfo> chooseModel({bool bitNetOnly = true}) async =>
       _choose(await DeviceProfile.current(), bitNetOnly: bitNetOnly);
 
-  static Future<BitNetModelInfo> _choose(DeviceProfile device,
-      {required bool bitNetOnly}) async {
+  static Future<BitNetModelInfo> _choose(
+    DeviceProfile device, {
+    required bool bitNetOnly,
+  }) async {
     final best = device.recommendedModel(bitNetOnly: bitNetOnly);
     if (best == null) {
       final smallest = BitNetCatalog.all
           .where((m) => m.isBitNet || !bitNetOnly)
           .reduce((a, b) => b.minimumRamBytes < a.minimumRamBytes ? b : a);
-      throw BitNetUnsupportedDeviceException(device.totalRamBytes,
-          requiredRamBytes: smallest.minimumRamBytes,
-          modelName: smallest.displayName);
+      throw BitNetUnsupportedDeviceException(
+        device.totalRamBytes,
+        requiredRamBytes: smallest.minimumRamBytes,
+        modelName: smallest.displayName,
+      );
     }
     // The quick test varies a little from launch to launch; never let that
     // cause a second multi-gigabyte download.
@@ -115,7 +123,10 @@ class BitNet {
           bitNetOnly: bitNetOnly,
           minTokensPerSecond: 3,
           from: BitNetCatalog.all.where(
-              (m) => downloaded.contains(m.id) && device.isComfortableFor(m, minTokensPerSecond: 3)),
+            (m) =>
+                downloaded.contains(m.id) &&
+                device.isComfortableFor(m, minTokensPerSecond: 3),
+          ),
         ) ??
         best;
   }
@@ -135,7 +146,8 @@ class BitNet {
   /// Tokens per second to expect from [model] here: the measured speed if
   /// [measureSpeed] ran for it on this device before, else an estimate.
   static Future<({double tokensPerSecond, bool measured})> expectedSpeed(
-      BitNetModelInfo model) async {
+    BitNetModelInfo model,
+  ) async {
     final measured = (await SpeedStore.all())[model.id];
     if (measured != null) return (tokensPerSecond: measured, measured: true);
     final device = await DeviceProfile.current();

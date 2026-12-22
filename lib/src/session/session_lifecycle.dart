@@ -15,8 +15,10 @@ extension BitNetSessionLifecycle on BitNetSession {
   /// so the hidden → paused sequence writes it once. A turn still running
   /// is finished first; if the OS ends the app before that, the next launch
   /// only has a slower first reply.
-  Future<void> handleAppLifecycle(AppLifecycleState state,
-      {bool snapshot = true}) async {
+  Future<void> handleAppLifecycle(
+    AppLifecycleState state, {
+    bool snapshot = true,
+  }) async {
     switch (state) {
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
@@ -38,9 +40,11 @@ extension BitNetSessionLifecycle on BitNetSession {
   /// watch.dispose();
   /// ```
   BitNetLifecycleWatch watchAppLifecycle({bool snapshot = true}) =>
-      BitNetLifecycleWatch._(AppLifecycleListener(
-        onStateChange: (s) => handleAppLifecycle(s, snapshot: snapshot),
-      ));
+      BitNetLifecycleWatch._(
+        AppLifecycleListener(
+          onStateChange: (s) => handleAppLifecycle(s, snapshot: snapshot),
+        ),
+      );
 }
 
 /// Returned by [BitNetSessionLifecycle.watchAppLifecycle]: stops watching

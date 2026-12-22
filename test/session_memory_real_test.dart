@@ -70,64 +70,78 @@ const _checks = {
 };
 
 void main() {
-  test('facts: from the warm chat cache vs a fresh prompt', skip: _skip,
-      () async {
-    for (final MapEntry(key: who, value: questions) in _conversations.entries) {
-      final engine = await _engine();
-      final s = BitNetSession(
+  test(
+    'facts: from the warm chat cache vs a fresh prompt',
+    skip: _skip,
+    () async {
+      for (final MapEntry(key: who, value: questions)
+          in _conversations.entries) {
+        final engine = await _engine();
+        final s = BitNetSession(
           engine: engine,
           systemPrompt: _system,
           trimHistoryTo: 4,
           compactAtFraction: null,
-          options: _opts);
-      for (final q in questions) {
-        await s.chat(q).join();
-      }
-      // The first four exchanges are dropped; their facts listed.
-      final dropped = questions.take(4).toList();
-      final log = await _logged(s.compact);
-      stdout.writeln('--- $who, new (chat cache): '
-          '${log.firstWhere((l) => l.contains('memory:'))}');
-      for (final f in s.facts) {
-        stdout.writeln('    $f');
-      }
-      // The facts are all the model has of those turns now.
-      for (final q in _checks[who]!) {
-        stdout.writeln('    $q → ${await s.chat(q).join()}');
-      }
+          options: _opts,
+        );
+        for (final q in questions) {
+          await s.chat(q).join();
+        }
+        // The first four exchanges are dropped; their facts listed.
+        final dropped = questions.take(4).toList();
+        final log = await _logged(s.compact);
+        stdout.writeln(
+          '--- $who, new (chat cache): '
+          '${log.firstWhere((l) => l.contains('memory:'))}',
+        );
+        for (final f in s.facts) {
+          stdout.writeln('    $f');
+        }
+        // The facts are all the model has of those turns now.
+        for (final q in _checks[who]!) {
+          stdout.writeln('    $q → ${await s.chat(q).join()}');
+        }
 
-      // The previous method: the user's messages in a fresh prompt.
-      final prompt = chatTemplateFor(engine.model.chatTemplate).format([
-        ChatTurn(
+        // The previous method: the user's messages in a fresh prompt.
+        final prompt = chatTemplateFor(engine.model.chatTemplate).format([
+          ChatTurn(
             ChatRole.user,
             'Messages from the user:\n'
             '${dropped.map((m) => '- $m').join('\n')}\n\n'
             'List every fact the user stated about themselves (name, '
             'numbers, goals, decisions), one short line each. If there are '
-            'none, write: None'),
-      ], null);
-      final sw = Stopwatch()..start();
-      PromptStats? stats;
-      final out = StringBuffer();
-      var generated = 0;
-      await for (final e in engine.generateTokens(prompt,
+            'none, write: None',
+          ),
+        ], null);
+        final sw = Stopwatch()..start();
+        PromptStats? stats;
+        final out = StringBuffer();
+        var generated = 0;
+        await for (final e in engine.generateTokens(
+          prompt,
           options: const GenerationOptions.precise(
-              maxNewTokens: 96, cacheSlot: 7))) {
-        stats ??= e.prompt;
-        generated += e.logprobs.length;
-        out.write(e.text);
+            maxNewTokens: 96,
+            cacheSlot: 7,
+          ),
+        )) {
+          stats ??= e.prompt;
+          generated += e.logprobs.length;
+          out.write(e.text);
+        }
+        stdout.writeln(
+          '--- $who, old (fresh prompt): '
+          '${sw.elapsedMilliseconds} ms, $generated tokens generated, $stats',
+        );
+        for (final l in out.toString().trim().split('\n')) {
+          stdout.writeln('    $l');
+        }
+        await engine.dispose();
       }
-      stdout.writeln('--- $who, old (fresh prompt): '
-          '${sw.elapsedMilliseconds} ms, $generated tokens generated, $stats');
-      for (final l in out.toString().trim().split('\n')) {
-        stdout.writeln('    $l');
-      }
-      await engine.dispose();
-    }
-  }, timeout: const Timeout(Duration(minutes: 20)));
+    },
+    timeout: const Timeout(Duration(minutes: 20)),
+  );
 
-  test('compacting between turns vs on the turn that does not fit',
-      skip: _skip, () async {
+  test('compacting between turns vs on the turn that does not fit', skip: _skip, () async {
     // About 205 tokens a turn with the reply: the window passes 80% of the
     // 4,048-token budget after message 16, and the budget at message 20.
     final messages = [
@@ -146,10 +160,11 @@ void main() {
     for (final at in [0.8, null]) {
       final engine = await _engine();
       final s = BitNetSession(
-          engine: engine,
-          systemPrompt: _system,
-          compactAtFraction: at,
-          options: _opts);
+        engine: engine,
+        systemPrompt: _system,
+        compactAtFraction: at,
+        options: _opts,
+      );
       stdout.writeln('--- compactAtFraction: $at');
       var slowest = 0;
       for (final (i, m) in messages.indexed) {
@@ -165,12 +180,17 @@ void main() {
         final between = await _logged(s.whenIdle);
         final idleMs = idle.elapsedMilliseconds;
         if (first! > slowest) slowest = first!;
-        final compacted = [...log, ...between].any((l) => l.contains('compacted'));
-        stdout.writeln('${'${i + 1}'.padLeft(3)}'
-            '  first text ${first.toString().padLeft(6)} ms'
-                '  ${s.lastPromptStats}'
-                '  between turns ${idleMs.toString().padLeft(6)} ms'
-                '  ${s.contextUsage}${compacted ? '  COMPACTED' : ''}');
+        final compacted = [
+          ...log,
+          ...between,
+        ].any((l) => l.contains('compacted'));
+        stdout.writeln(
+          '${'${i + 1}'.padLeft(3)}'
+          '  first text ${first.toString().padLeft(6)} ms'
+          '  ${s.lastPromptStats}'
+          '  between turns ${idleMs.toString().padLeft(6)} ms'
+          '  ${s.contextUsage}${compacted ? '  COMPACTED' : ''}',
+        );
       }
       stdout.writeln('slowest first text: $slowest ms; facts: ${s.facts}');
       await engine.dispose();
@@ -190,23 +210,26 @@ void main() {
     for (final recall in [0, 2]) {
       final engine = await _engine();
       final s = BitNetSession(
-          engine: engine,
-          systemPrompt: _system,
-          maxHistoryTurns: 8,
-          trimHistoryTo: 4,
-          summarizeDroppedTurns: false,
-          recallExchanges: recall,
-          options: _opts);
+        engine: engine,
+        systemPrompt: _system,
+        maxHistoryTurns: 8,
+        trimHistoryTo: 4,
+        summarizeDroppedTurns: false,
+        recallExchanges: recall,
+        options: _opts,
+      );
       for (final q in questions) {
         await s.chat(q).join();
       }
       expect(s.history.any((t) => t.content.contains('Biscuit')), isFalse);
       final sw = Stopwatch()..start();
       final answer = await s.chat(ask).join();
-      stdout.writeln('--- recallExchanges: $recall '
-          '(${sw.elapsedMilliseconds} ms, ${s.lastPromptStats})\n'
-          '    recalled: ${s.lastRecalled.map((m) => m.text).toList()}\n'
-          '    $ask → $answer');
+      stdout.writeln(
+        '--- recallExchanges: $recall '
+        '(${sw.elapsedMilliseconds} ms, ${s.lastPromptStats})\n'
+        '    recalled: ${s.lastRecalled.map((m) => m.text).toList()}\n'
+        '    $ask → $answer',
+      );
       if (recall > 0) expect(s.lastRecalled, isNotEmpty);
       await engine.dispose();
     }

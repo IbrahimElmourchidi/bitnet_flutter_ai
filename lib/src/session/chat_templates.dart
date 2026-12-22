@@ -38,10 +38,10 @@ class ChatTemplateSpec {
 }
 
 String _roleTag(ChatRole r) => switch (r) {
-      ChatRole.system => 'system',
-      ChatRole.user => 'user',
-      ChatRole.assistant => 'assistant',
-    };
+  ChatRole.system => 'system',
+  ChatRole.user => 'user',
+  ChatRole.assistant => 'assistant',
+};
 
 // ---------------------------------------------------------------------------
 // BitNet b1.58 2B-4T — `Human: ` / `BITNETAssistant:` labels, with every
@@ -119,8 +119,9 @@ String _formatFalconTagged(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|system|>\n${systemPrompt.trim()}\n');
   }
   for (final t in turns) {
-    final body =
-        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    final body = t.role == ChatRole.assistant
+        ? _assistantText(t)
+        : t.content.trim();
     buf.write('<|${_roleTag(t.role)}|>\n$body\n');
   }
   buf.write('<|assistant|>\n');
@@ -140,8 +141,9 @@ String _formatChatml(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|im_start|>system\n${systemPrompt.trim()}<|im_end|>\n');
   }
   for (final t in turns) {
-    final body =
-        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    final body = t.role == ChatRole.assistant
+        ? _assistantText(t)
+        : t.content.trim();
     buf.write('<|im_start|>${_roleTag(t.role)}\n$body<|im_end|>\n');
   }
   buf.write('<|im_start|>assistant\n');
@@ -167,8 +169,9 @@ String _formatChatmlQwen3(List<ChatTurn> turns, String? systemPrompt) {
     buf.write('<|im_start|>system\n${systemPrompt.trim()}<|im_end|>\n');
   }
   for (final t in turns) {
-    final body =
-        t.role == ChatRole.assistant ? _assistantText(t) : t.content.trim();
+    final body = t.role == ChatRole.assistant
+        ? _assistantText(t)
+        : t.content.trim();
     buf.write('<|im_start|>${_roleTag(t.role)}\n$body<|im_end|>\n');
   }
   buf.write('<|im_start|>assistant\n<think>\n\n</think>\n\n');

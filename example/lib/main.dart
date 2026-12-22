@@ -181,12 +181,14 @@ class _HomePageState extends State<HomePage> {
     final target = _selectedModel;
     final engine = BitNetEngine(model: target);
     try {
-      await engine.load(onProgress: (p) {
-        // The model is ~1 GB; the user can leave this screen mid-download, so
-        // every callback that outlives the widget has to be dropped.
-        if (!mounted) return;
-        setState(() => _progress = p);
-      });
+      await engine.load(
+        onProgress: (p) {
+          // The model is ~1 GB; the user can leave this screen mid-download, so
+          // every callback that outlives the widget has to be dropped.
+          if (!mounted) return;
+          setState(() => _progress = p);
+        },
+      );
       // Continues the same chat on this model (and restores its KV snapshot
       // when one was saved for it).
       await session.attachEngine(engine);
@@ -256,41 +258,46 @@ class _HomePageState extends State<HomePage> {
               child: _StatusChip(state: _state),
             ),
           ],
-          bottom: const TabBar(isScrollable: true, tabs: [
-            Tab(text: 'Device'),
-            Tab(text: 'Chat'),
-            Tab(text: 'Extract'),
-            Tab(text: 'Summarise'),
-            Tab(text: 'Ask (RAG)'),
-            Tab(text: 'Logs'),
-          ]),
-        ),
-        body: TabBarView(children: [
-          _DeviceTab(
-            profile: _profile,
-            health: _health,
-            onRefreshHealth: _refreshHealth,
-            speeds: _speeds,
-            measuring: _measuring,
-            onMeasureSpeed: _measureSpeed,
-            cachedStatus: _cachedStatus,
-            selectedModel: _selectedModel,
-            loadedModel: _loadedModel,
-            onSelectModel: (m) => setState(() {
-              _userSelected = true;
-              _selectedModel = m;
-            }),
-            state: _state,
-            progress: _progress,
-            errorMsg: _errorMsg,
-            onLoad: _loadEngine,
+          bottom: const TabBar(
+            isScrollable: true,
+            tabs: [
+              Tab(text: 'Device'),
+              Tab(text: 'Chat'),
+              Tab(text: 'Extract'),
+              Tab(text: 'Summarise'),
+              Tab(text: 'Ask (RAG)'),
+              Tab(text: 'Logs'),
+            ],
           ),
-          _ChatTab(session: _session, ready: _state == _LoadState.ready),
-          _ExtractTab(session: _readySession),
-          _SummariseTab(session: _readySession),
-          _RagTab(rag: _rag),
-          const _LogsTab(),
-        ]),
+        ),
+        body: TabBarView(
+          children: [
+            _DeviceTab(
+              profile: _profile,
+              health: _health,
+              onRefreshHealth: _refreshHealth,
+              speeds: _speeds,
+              measuring: _measuring,
+              onMeasureSpeed: _measureSpeed,
+              cachedStatus: _cachedStatus,
+              selectedModel: _selectedModel,
+              loadedModel: _loadedModel,
+              onSelectModel: (m) => setState(() {
+                _userSelected = true;
+                _selectedModel = m;
+              }),
+              state: _state,
+              progress: _progress,
+              errorMsg: _errorMsg,
+              onLoad: _loadEngine,
+            ),
+            _ChatTab(session: _session, ready: _state == _LoadState.ready),
+            _ExtractTab(session: _readySession),
+            _SummariseTab(session: _readySession),
+            _RagTab(rag: _rag),
+            const _LogsTab(),
+          ],
+        ),
       ),
     );
   }
@@ -361,10 +368,14 @@ class _DeviceTab extends StatelessWidget {
           title: 'Device profile',
           children: [
             _Kv('OS / ABI', '${profile!.os} / ${profile!.abi}'),
-            _Kv('CPU cores',
-                '${profile!.cpuCores} (${profile!.inferenceThreads} used)'),
-            _Kv('RAM',
-                _gb(profile!.isRamKnown ? profile!.totalRamBytes : null)),
+            _Kv(
+              'CPU cores',
+              '${profile!.cpuCores} (${profile!.inferenceThreads} used)',
+            ),
+            _Kv(
+              'RAM',
+              _gb(profile!.isRamKnown ? profile!.totalRamBytes : null),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -416,8 +427,9 @@ class _DeviceTab extends StatelessWidget {
                   '${_fit(m)}',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing:
-                    kIsWeb ? null : _CacheBadge(cached: cachedStatus[m.id]),
+                trailing: kIsWeb
+                    ? null
+                    : _CacheBadge(cached: cachedStatus[m.id]),
               ),
           ],
         ),
@@ -432,10 +444,7 @@ class _DeviceTab extends StatelessWidget {
               '${selectedModel.paramsBillion}B parameters, '
                   '${selectedModel.quantization.name.toUpperCase()}',
             ),
-            _Kv(
-              'Context window',
-              '${selectedModel.contextLength} tokens',
-            ),
+            _Kv('Context window', '${selectedModel.contextLength} tokens'),
             _Kv(
               'Capabilities',
               selectedModel.capabilities.map((c) => c.name).join(', '),
@@ -519,8 +528,7 @@ class _ChatTab extends StatefulWidget {
   State<_ChatTab> createState() => _ChatTabState();
 }
 
-class _ChatTabState extends State<_ChatTab>
-    with AutomaticKeepAliveClientMixin {
+class _ChatTabState extends State<_ChatTab> with AutomaticKeepAliveClientMixin {
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
 
@@ -570,8 +578,10 @@ class _ChatTabState extends State<_ChatTab>
     if (last != null) _run(last, (s, msg) => s.chat(msg));
   }
 
-  void _run(String msg,
-      Stream<String> Function(BitNetSession s, String msg) start) {
+  void _run(
+    String msg,
+    Stream<String> Function(BitNetSession s, String msg) start,
+  ) {
     final session = widget.session;
     if (session == null || !widget.ready || _busy || msg.isEmpty) return;
     _ctrl.clear();
@@ -614,15 +624,18 @@ class _ChatTabState extends State<_ChatTab>
       builder: (ctx) => AlertDialog(
         title: const Text('Clear the chat?'),
         content: const Text(
-            'Deletes the conversation and what the model remembered about '
-            'you, on this device.'),
+          'Deletes the conversation and what the model remembered about '
+          'you, on this device.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Clear')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear'),
+          ),
         ],
       ),
     );
@@ -652,100 +665,111 @@ class _ChatTabState extends State<_ChatTab>
     }
     final usage = session.contextUsage;
     final extra = (_pending != null ? 2 : 0) + (_error != null ? 1 : 0);
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              '${messages.length} messages · ${session.facts.length} facts'
-              '${usage == null ? '' : ' · context ${(usage.fraction * 100).round()}%'}'
-              '${widget.ready ? '' : ' · load a model to chat'}',
-              style: const TextStyle(fontSize: 12),
-            ),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${messages.length} messages · ${session.facts.length} facts'
+                  '${usage == null ? '' : ' · context ${(usage.fraction * 100).round()}%'}'
+                  '${widget.ready ? '' : ' · load a model to chat'}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              IconButton(
+                onPressed: _busy || messages.isEmpty || !widget.ready
+                    ? null
+                    : _retry,
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Regenerate the last reply',
+              ),
+              IconButton(
+                onPressed: _busy || messages.isEmpty ? null : _undo,
+                icon: const Icon(Icons.undo),
+                tooltip: 'Remove the last exchange',
+              ),
+              IconButton(
+                onPressed: _busy || messages.isEmpty ? null : _clear,
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Clear the chat',
+              ),
+            ],
           ),
-          IconButton(
-            onPressed: _busy || messages.isEmpty || !widget.ready ? null : _retry,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Regenerate the last reply',
-          ),
-          IconButton(
-            onPressed: _busy || messages.isEmpty ? null : _undo,
-            icon: const Icon(Icons.undo),
-            tooltip: 'Remove the last exchange',
-          ),
-          IconButton(
-            onPressed: _busy || messages.isEmpty ? null : _clear,
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Clear the chat',
-          ),
-        ]),
-      ),
-      Expanded(
-        child: ListView.builder(
-          controller: _scroll,
-          padding: const EdgeInsets.all(12),
-          itemCount: messages.length + extra,
-          itemBuilder: (ctx, i) {
-            if (i < messages.length) {
-              final m = messages[i];
-              return _Bubble(
+        ),
+        Expanded(
+          child: ListView.builder(
+            controller: _scroll,
+            padding: const EdgeInsets.all(12),
+            itemCount: messages.length + extra,
+            itemBuilder: (ctx, i) {
+              if (i < messages.length) {
+                final m = messages[i];
+                return _Bubble(
                   key: ValueKey(m.id),
                   role: m.role == ChatRole.user ? 'user' : 'assistant',
                   body: m.text,
                   note: !m.interrupted
                       ? null
                       : m.role == ChatRole.user
-                          ? 'Not answered: the app closed first. Tap ↻ to ask again.'
-                          : 'Reply cut off.');
-            }
-            final k = i - messages.length;
-            if (_pending != null && k == 0) {
-              return _Bubble(role: 'user', body: _pending!);
-            }
-            if (_pending != null && k == 1) {
-              // Only this bubble rebuilds per token.
-              return ValueListenableBuilder<String>(
-                valueListenable: _streaming,
-                builder: (_, text, __) =>
-                    _Bubble(role: 'assistant', body: text),
-              );
-            }
-            return _Bubble(role: 'assistant', body: 'Error: $_error');
-          },
+                      ? 'Not answered: the app closed first. Tap ↻ to ask again.'
+                      : 'Reply cut off.',
+                );
+              }
+              final k = i - messages.length;
+              if (_pending != null && k == 0) {
+                return _Bubble(role: 'user', body: _pending!);
+              }
+              if (_pending != null && k == 1) {
+                // Only this bubble rebuilds per token.
+                return ValueListenableBuilder<String>(
+                  valueListenable: _streaming,
+                  builder: (_, text, __) =>
+                      _Bubble(role: 'assistant', body: text),
+                );
+              }
+              return _Bubble(role: 'assistant', body: 'Error: $_error');
+            },
+          ),
         ),
-      ),
-      SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _ctrl,
-                enabled: !_busy && widget.ready,
-                decoration: InputDecoration(
-                  hintText: widget.ready ? 'Message…' : 'Load a model first',
-                  border: const OutlineInputBorder(),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    enabled: !_busy && widget.ready,
+                    decoration: InputDecoration(
+                      hintText: widget.ready
+                          ? 'Message…'
+                          : 'Load a model first',
+                      border: const OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _send(),
+                  ),
                 ),
-                onSubmitted: (_) => _send(),
-              ),
+                const SizedBox(width: 4),
+                if (_busy)
+                  IconButton.filled(
+                    onPressed: () => widget.session?.stop(),
+                    icon: const Icon(Icons.stop),
+                    tooltip: 'Stop',
+                  )
+                else
+                  IconButton.filled(
+                    onPressed: widget.ready ? _send : null,
+                    icon: const Icon(Icons.send),
+                  ),
+              ],
             ),
-            const SizedBox(width: 4),
-            if (_busy)
-              IconButton.filled(
-                onPressed: () => widget.session?.stop(),
-                icon: const Icon(Icons.stop),
-                tooltip: 'Stop',
-              )
-            else
-              IconButton.filled(
-                onPressed: widget.ready ? _send : null,
-                icon: const Icon(Icons.send),
-              ),
-          ]),
+          ),
         ),
-      ),
-    ]);
+      ],
+    );
   }
 }
 
@@ -756,10 +780,15 @@ class _ChatTabState extends State<_ChatTab>
 /// The shape a voice/text expense entry is turned into.
 const _expenseShape = JsonShape({
   'amount': JsonField.number(description: 'Amount of money spent'),
-  'currency': JsonField.enumOf(['EGP', 'USD', 'EUR'],
-      description: 'Assume EGP when no currency is mentioned'),
+  'currency': JsonField.enumOf([
+    'EGP',
+    'USD',
+    'EUR',
+  ], description: 'Assume EGP when no currency is mentioned'),
   'vendor': JsonField.string(
-      nullable: true, description: 'Shop, brand or payee, if named'),
+    nullable: true,
+    description: 'Shop, brand or payee, if named',
+  ),
   'category': JsonField.enumOf([
     'food',
     'groceries',
@@ -806,8 +835,9 @@ class _ExtractTab extends StatefulWidget {
 
 class _ExtractTabState extends State<_ExtractTab>
     with AutomaticKeepAliveClientMixin {
-  final _ctrl =
-      TextEditingController(text: 'I spent 250 EGP at the supermarket yesterday');
+  final _ctrl = TextEditingController(
+    text: 'I spent 250 EGP at the supermarket yesterday',
+  );
   ExtractResult? _result;
   String? _error;
   int? _ms;
@@ -874,22 +904,24 @@ class _ExtractTabState extends State<_ExtractTab>
           ),
         ),
         const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: FilledButton(
-              onPressed: _busy ? null : _run,
-              child: Text(_busy ? 'Extracting…' : 'Extract'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: _busy ? null : _run,
+                child: Text(_busy ? 'Extracting…' : 'Extract'),
+              ),
             ),
-          ),
-          if (_busy) ...[
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: () => widget.session?.stop(),
-              icon: const Icon(Icons.stop),
-              label: const Text('Stop'),
-            ),
+            if (_busy) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => widget.session?.stop(),
+                icon: const Icon(Icons.stop),
+                label: const Text('Stop'),
+              ),
+            ],
           ],
-        ]),
+        ),
         const SizedBox(height: 8),
         const Text(
           'The first run processes the instructions and examples; later runs '
@@ -913,12 +945,16 @@ class _ExtractTabState extends State<_ExtractTab>
                   uncertain: (r.fieldConfidence[key] ?? 1) < _threshold,
                 ),
               const Divider(),
-              _Kv('Overall confidence',
-                  '${(r.confidence * 100).toStringAsFixed(0)}%'),
+              _Kv(
+                'Overall confidence',
+                '${(r.confidence * 100).toStringAsFixed(0)}%',
+              ),
               if (_ms != null) _Kv('Time', '$_ms ms'),
               const SizedBox(height: 4),
-              SelectableText(r.raw,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+              SelectableText(
+                r.raw,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
             ],
           ),
       ],
@@ -943,28 +979,39 @@ class _FieldRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        SizedBox(width: 80, child: Text(name, style: const TextStyle(fontSize: 13))),
-        Expanded(
-          child: Text(value,
-              style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: uncertain ? scheme.error : null)),
-        ),
-        SizedBox(
-          width: 56,
-          child: LinearProgressIndicator(
-            value: confidence,
-            color: uncertain ? scheme.error : scheme.primary,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(name, style: const TextStyle(fontSize: 13)),
           ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 36,
-          child: Text('${(confidence * 100).toStringAsFixed(0)}%',
-              textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
-        ),
-      ]),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: uncertain ? scheme.error : null,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 56,
+            child: LinearProgressIndicator(
+              value: confidence,
+              color: uncertain ? scheme.error : scheme.primary,
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 36,
+            child: Text(
+              '${(confidence * 100).toStringAsFixed(0)}%',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1041,7 +1088,10 @@ class _SummariseTabState extends State<_SummariseTab>
         const SizedBox(height: 12),
         SegmentedButton<SummaryStyle>(
           segments: const [
-            ButtonSegment(value: SummaryStyle.paragraph, label: Text('Paragraph')),
+            ButtonSegment(
+              value: SummaryStyle.paragraph,
+              label: Text('Paragraph'),
+            ),
             ButtonSegment(value: SummaryStyle.bullets, label: Text('Bullets')),
             ButtonSegment(value: SummaryStyle.tldr, label: Text('TL;DR')),
           ],
@@ -1049,22 +1099,24 @@ class _SummariseTabState extends State<_SummariseTab>
           onSelectionChanged: (s) => setState(() => _style = s.first),
         ),
         const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: FilledButton(
-              onPressed: _busy ? null : _run,
-              child: Text(_busy ? 'Working…' : 'Summarise'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: _busy ? null : _run,
+                child: Text(_busy ? 'Working…' : 'Summarise'),
+              ),
             ),
-          ),
-          if (_busy) ...[
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: () => widget.session?.stop(),
-              icon: const Icon(Icons.stop),
-              label: const Text('Stop'),
-            ),
+            if (_busy) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => widget.session?.stop(),
+                icon: const Icon(Icons.stop),
+                label: const Text('Stop'),
+              ),
+            ],
           ],
-        ]),
+        ),
         const SizedBox(height: 16),
         if (_output.isNotEmpty)
           Card(
@@ -1151,22 +1203,24 @@ class _RagTabState extends State<_RagTab> with AutomaticKeepAliveClientMixin {
           onSubmitted: (_) => _ask(),
         ),
         const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: FilledButton(
-              onPressed: _busy ? null : _ask,
-              child: Text(_busy ? 'Thinking…' : 'Ask'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: _busy ? null : _ask,
+                child: Text(_busy ? 'Thinking…' : 'Ask'),
+              ),
             ),
-          ),
-          if (_busy) ...[
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: () => widget.rag?.stop(),
-              icon: const Icon(Icons.stop),
-              label: const Text('Stop'),
-            ),
+            if (_busy) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => widget.rag?.stop(),
+                icon: const Icon(Icons.stop),
+                label: const Text('Stop'),
+              ),
+            ],
           ],
-        ]),
+        ),
         const SizedBox(height: 16),
         if (_answer.isNotEmpty)
           Card(
@@ -1177,13 +1231,14 @@ class _RagTabState extends State<_RagTab> with AutomaticKeepAliveClientMixin {
           ),
         if (_citations.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('Citations',
-              style: Theme.of(context).textTheme.titleSmall),
+          Text('Citations', style: Theme.of(context).textTheme.titleSmall),
           for (final c in _citations)
             ListTile(
               dense: true,
-              title: Text('${c.chunk.source}#${c.chunk.chunkIndex}',
-                  style: const TextStyle(fontFamily: 'monospace')),
+              title: Text(
+                '${c.chunk.source}#${c.chunk.chunkIndex}',
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
               subtitle: Text(
                 c.chunk.text,
                 maxLines: 3,
@@ -1225,41 +1280,48 @@ class _LogsTabState extends State<_LogsTab> {
   @override
   Widget build(BuildContext context) {
     final lines = _LogBuffer.instance.lines;
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(children: [
-          Expanded(
-            child: Text('${lines.length} log lines',
-                style: Theme.of(context).textTheme.bodySmall),
-          ),
-          TextButton.icon(
-            onPressed: _LogBuffer.instance.clear,
-            icon: const Icon(Icons.clear_all, size: 18),
-            label: const Text('Clear'),
-          ),
-        ]),
-      ),
-      const Divider(height: 1),
-      Expanded(
-        child: ListView.builder(
-          reverse: true,
-          itemCount: lines.length,
-          itemBuilder: (ctx, i) {
-            final line = lines[lines.length - 1 - i];
-            return Padding(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 2),
-              child: SelectableText(
-                line,
-                style: const TextStyle(
-                    fontFamily: 'monospace', fontSize: 11),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${lines.length} log lines',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
-            );
-          },
+              TextButton.icon(
+                onPressed: _LogBuffer.instance.clear,
+                icon: const Icon(Icons.clear_all, size: 18),
+                label: const Text('Clear'),
+              ),
+            ],
+          ),
         ),
-      ),
-    ]);
+        const Divider(height: 1),
+        Expanded(
+          child: ListView.builder(
+            reverse: true,
+            itemCount: lines.length,
+            itemBuilder: (ctx, i) {
+              final line = lines[lines.length - 1 - i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 2,
+                ),
+                child: SelectableText(
+                  line,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -1325,14 +1387,14 @@ class _NotReady extends StatelessWidget {
   const _NotReady();
   @override
   Widget build(BuildContext context) => const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Engine not loaded yet.\nGo to the Device tab and tap "Load model".',
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
+    child: Padding(
+      padding: EdgeInsets.all(24),
+      child: Text(
+        'Engine not loaded yet.\nGo to the Device tab and tap "Load model".',
+        textAlign: TextAlign.center,
+      ),
+    ),
+  );
 }
 
 class _Card extends StatelessWidget {
@@ -1364,14 +1426,16 @@ class _Kv extends StatelessWidget {
   const _Kv(this.k, this.v);
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [
-          SizedBox(width: 130, child: Text(k)),
-          Expanded(
-            child: Text(v, style: const TextStyle(fontFamily: 'monospace')),
-          ),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        SizedBox(width: 130, child: Text(k)),
+        Expanded(
+          child: Text(v, style: const TextStyle(fontFamily: 'monospace')),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Bubble extends StatelessWidget {
@@ -1405,9 +1469,11 @@ class _Bubble extends StatelessWidget {
                 children: [
                   SelectableText(body),
                   const SizedBox(height: 4),
-                  Text(note!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontStyle: FontStyle.italic)),
+                  Text(
+                    note!,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontStyle: FontStyle.italic),
+                  ),
                 ],
               ),
       ),

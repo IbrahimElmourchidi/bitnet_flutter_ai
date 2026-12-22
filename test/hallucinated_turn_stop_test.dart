@@ -45,10 +45,13 @@ void main() {
       expect(out, 'Reply body');
     });
 
-    test('opener split across pieces (User: as "Us","er:") is still caught', () {
-      final out = runBitnet(['Answer.', '\n\n', 'Us', 'er:', ' next q']);
-      expect(out, 'Answer.');
-    });
+    test(
+      'opener split across pieces (User: as "Us","er:") is still caught',
+      () {
+        final out = runBitnet(['Answer.', '\n\n', 'Us', 'er:', ' next q']);
+        expect(out, 'Answer.');
+      },
+    );
 
     test('the word "user" mid-sentence is NOT truncated (line-anchored)', () {
       // A legit reply mentioning "user" must survive — the markers are anchored

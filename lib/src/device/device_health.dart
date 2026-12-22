@@ -62,7 +62,8 @@ final class DeviceHealth {
   bool hasAvailable(int bytes) => (availableRamBytes ?? bytes) >= bytes;
 
   @override
-  String toString() => 'DeviceHealth(total: ${totalRamBytes >> 20} MB, '
+  String toString() =>
+      'DeviceHealth(total: ${totalRamBytes >> 20} MB, '
       'available: ${availableRamBytes == null ? '?' : '${availableRamBytes! >> 20} MB'}, '
       'lowMemory: $lowMemory, thermal: ${thermal.name}, lowPower: $lowPowerMode)';
 }
